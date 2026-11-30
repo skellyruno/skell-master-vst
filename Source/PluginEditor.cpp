@@ -702,7 +702,7 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     refreshQualityDisplay();
     fiveBandButton.setComponentID("skell-monitor-magic-toggle");
     fiveBandButton.setClickingTogglesState(true);
-    fiveBandButton.setTooltip("SKELL MAGIC: optional five-band enhancement. Sauce and Drive above 20%, plus Width, use shared multiband processing. Original factory sound remains protected.");
+    fiveBandButton.setTooltip("SKELL MAGIC: optional five-band enhancement for Sauce and Drive above 20%. The new Dimensional Width is independent. Original factory sound remains protected.");
     fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
     fiveBandButton.onClick=[this]{
         processor.setFiveBandEnhancementEnabled(fiveBandButton.getToggleState());
@@ -711,7 +711,7 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     };
     addChildComponent(fiveBandButton);
     const char* pageTips[]={"Stereo Dimension: output mid/side vectorscope",
-        "Magic Analyzer: five-band input/output spectrum and enhancement switch",
+        "Magic Analyzer: gold = latency-aligned input, green = output; five-band spectrum and enhancement switch",
         "Master Intelligence: momentary/short-term LUFS, gain reduction and correlation",
         "Signal Lens: live stereo waveform"};
     for(int i=0;i<4;++i) {
@@ -1254,9 +1254,10 @@ void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
 }
 
 void SkellyMasterAudioProcessorEditor::computeMonitorSpectrum() {
-    constexpr size_t n=skelly::MonitorCapture::frames;
-    const auto measure=[this](const std::array<float,n>& l,const std::array<float,n>& r,
+    using Samples=std::array<float,skelly::MonitorCapture::frames>;
+    const auto measure=[this](const Samples& l,const Samples& r,
                              std::array<float,5>& destination) {
+        constexpr size_t n=skelly::MonitorCapture::frames;
         std::array<double,5> power{};
         double norm=0.;
         for(float w:monitorWindow)norm+=static_cast<double>(w)*w;
