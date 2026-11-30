@@ -85,7 +85,7 @@ constexpr const char* ids[11] = {
 // Frozen published factory values (in the existing APVTS ID order).
 constexpr const char* panelId(int i) noexcept { return i==3 ? "spatialWidth" : ids[i]; }
 constexpr float panelValue(int i,float original) noexcept { return i==3 ? 0.0f : original; }
-constexpr float factoryValues[9][11] = {
+constexpr float factoryValues[13][11] = {
     // PUBLISHED: frozen forever; existing projects and automation unchanged.
     {0,0,0,0,0,0,0,0,0,0,0},
     {0,15,18,10,0,0,12,0,0,0,0},
@@ -100,11 +100,15 @@ constexpr float factoryValues[9][11] = {
     // warmer tonal balance, stronger attack preservation, louder density.
     {0,15,15,8,2,-1,20,0,0,0,0},   // 7 WARM MASTER+
     {-2,8,6,4,0,1,0,60,0,0,0},    // 8 PUNCH MASTER+
-    {0,12,14,11,0,1,8,8,2,0,20}   // 9 LOUD MASTER+
+    {0,12,14,11,0,1,8,8,2,0,20},  // 9 LOUD MASTER+
+    {5,8,20,11,-1,3,12,0,0,3,0}, // 10 SKELL MASTER NO CLIP
+    {4,14,21,11,0,1,16,0,0,3,22}, // 11 WARM (new voicing)
+    {4,8,15,8,-1,3,12,22,0,3,20}, // 12 PUNCH (new voicing)
+    {6,12,24,16,-1,3,16,4,0,3,50} // 13 LOUD (new voicing)
 };
 // Retired factory identities remain loadable through saved host state.
 constexpr int menuForFactory(int factory) noexcept {
-    return factory>=1 && factory<=5 ? factory : 0;
+    return (factory>=1 && factory<=5) || (factory>=10 && factory<=13) ? factory : 0;
 }
 constexpr const char* subtitles[8] = {
     "GAIN STAGE", "HARMONIC DRIVE", "BUS COMPRESSION", "STEREO FIELD",
@@ -193,6 +197,9 @@ juce::Font SkellyMasterAudioProcessorEditor::SkellyLookAndFeel::getComboBoxFont(
     return juce::Font(juce::FontOptions(size).withName(family).withStyle("Bold"));
 }
 
+juce::Font SkellyMasterAudioProcessorEditor::SkellyLookAndFeel::getPopupMenuFont() {
+    return juce::Font(juce::FontOptions(juce::jlimit(10.f,14.f,14.f*menuScale)));
+}
 void SkellyMasterAudioProcessorEditor::SkellyLookAndFeel::drawComboBox(
     juce::Graphics& g,int width,int height,bool,int,int,int,int,juce::ComboBox&) {
     hw::glassWindow(g,{0.0f,0.0f,static_cast<float>(width),static_cast<float>(height)},4.0f);
@@ -624,7 +631,7 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
         s.onValueChange=[this,i] {
             refreshPresetDisplay();
             const int factory=processor.getFactoryPresetId();
-            const float expected=panelValue(i,factory>=1 && factory<=9
+            const float expected=panelValue(i,factory>=1 && factory<=13
                 ? factoryValues[factory-1][i] : 0.0f);
             // APVTS attachments may synchronously initialize slider ranges
             // before the editor's neutral state has settled. A neutral ID0
@@ -664,10 +671,14 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     presetSelector.setEditableText(false);
     presetSelector.setWantsKeyboardFocus(true);
     presetSelector.addItem(defaultPresetName,1);
-    presetSelector.addItem("WARM MASTER",2);
-    presetSelector.addItem("PUNCH MASTER",3);
-    presetSelector.addItem("LOUD MASTER",4);
+    presetSelector.addItem("WARM MASTER (LEGACY)",2);
+    presetSelector.addItem("PUNCH MASTER (LEGACY)",3);
+    presetSelector.addItem("LOUD MASTER (LEGACY)",4);
     presetSelector.addItem("SKELL MASTER",5);
+    presetSelector.addItem("SKELL MASTER NO CLIP",10);
+    presetSelector.addItem("WARM MASTER",11);
+    presetSelector.addItem("PUNCH MASTER",12);
+    presetSelector.addItem("LOUD MASTER",13);
     displayedFactory=processor.getFactoryPresetId();
     presetSelector.setSelectedId(menuForFactory(processor.getFactoryPresetId()),
                                  juce::dontSendNotification);
@@ -681,30 +692,16 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
         refreshPresetDisplay();
     };
     addAndMakeVisible(presetSelector);
-    qualityButton.setComponentID("skell-master-quality");
-    qualityButton.onClick=[this] {
-        if(qualityMenuOpen || presetMenuOpen || presetChooserOpen) return;
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&lookAndFeel);
-        menu.addSectionHeader("OVERSAMPLING");
-        const int requested=processor.getRequestedOversampling();
-        menu.addItem(2,"2x  /  ECO",true,requested==2);
-        menu.addItem(4,"4x  /  STANDARD",true,requested==4);
-        menu.addItem(8,"8x  /  HIGH",true,requested==8);
-        const auto safe=juce::Component::SafePointer<SkellyMasterAudioProcessorEditor>(this);
-        qualityMenuOpen=true;
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&qualityButton)
-                               .withMinimumWidth(200).withStandardItemHeight(28),
-            [safe](int factor) {
-                if(safe==nullptr) return;
-                safe->qualityMenuOpen=false;
-                if(!SkellyMasterAudioProcessor::validOversampling(factor)) return;
-                safe->processor.requestOversampling(factor);
-                safe->refreshQualityDisplay();
-                // No synchronous reprepare: the host owns audio lifecycle.
-            });
-    };
-    addAndMakeVisible(qualityButton);
+    for(int i=0;i<3;++i) {
+        auto& button=qualityButtons[static_cast<size_t>(i)];
+        const int factor=2<<i;
+        button.setComponentID("skell-monitor-quality-"+juce::String(factor));
+        button.onClick=[this,factor]{
+            processor.requestOversampling(factor);
+            refreshQualityDisplay();
+        };
+        addAndMakeVisible(button);
+    }
     refreshQualityDisplay();
     fiveBandButton.setComponentID("utility-five-band");
     fiveBandButton.setClickingTogglesState(true);
@@ -746,8 +743,8 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
 SkellyMasterAudioProcessorEditor::~SkellyMasterAudioProcessorEditor() {
     stopTimer();
     presetSelector.openMenu={};
-    if(presetMenuOpen || qualityMenuOpen) {
-        presetMenuOpen=qualityMenuOpen=false;
+    if(presetMenuOpen) {
+        presetMenuOpen=false;
         juce::PopupMenu::dismissAllActiveMenus();
     }
     presetChooser.reset();
@@ -799,6 +796,7 @@ void SkellyMasterAudioProcessorEditor::resetToDefaults() {
     processor.setAdaptiveCompressionEnabled(true);
     processor.setCompressionMakeupEnabled(true);
     processor.setImmersiveWidthEnabled(true);
+    processor.setDimensionalWidthEnabled(true);
     processor.setFiveBandEnhancementEnabled(false);
     processor.clearUserPresetIdentity();
     presetSelector.setSelectedId(0,juce::dontSendNotification);
@@ -829,8 +827,8 @@ void SkellyMasterAudioProcessorEditor::resetToDefaults() {
 }
 
 void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
-    if(presetId<1 || presetId>9) return;
-    if(presetId==5) processor.setReferenceCalibrationEnabled(true);
+    if(presetId<1 || presetId>13) return;
+    if(presetId==5 || presetId>=10) processor.setReferenceCalibrationEnabled(true);
     processor.setEnhancedSauceEnabled(true);
     processor.setAnalogSauceEnabled(true);
     processor.setDepthWidthEnabled(true);
@@ -838,6 +836,7 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
     processor.setAdaptiveCompressionEnabled(true);
     processor.setCompressionMakeupEnabled(true);
     processor.setImmersiveWidthEnabled(true);
+    processor.setDimensionalWidthEnabled(true);
     processor.setFiveBandEnhancementEnabled(false);
     processor.clearUserPresetIdentity();
     if(presetId>=6) {
@@ -870,7 +869,7 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
     }
     if(auto* p=processor.parameters.getParameter("deuceMatch")) {
         p->beginChangeGesture();
-        p->setValueNotifyingHost(p->convertTo0to1((presetId==5 || presetId==6) ? 1.0f : 0.0f));
+        p->setValueNotifyingHost(p->convertTo0to1((presetId==5 || presetId==6 || presetId>=10) ? 1.0f : 0.0f));
         p->endChangeGesture();
     }
     processor.setFactoryPresetId(presetId);
@@ -880,8 +879,8 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
 
 void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
     const int factory=processor.getFactoryPresetId();
-    const bool hasFactory=factory>=1 && factory<=9;
-    bool modified=processor.usesFiveBandEnhancement() || factory>=6 || (factory==5 && !processor.usesReferenceCalibration());
+    const bool hasFactory=factory>=1 && factory<=13;
+    bool modified=processor.usesFiveBandEnhancement() || (factory>=6 && factory<=9) || ((factory==5 || factory>=10) && !processor.usesReferenceCalibration());
     for(int i=0;i<knobCount;++i) {
         const auto* raw=processor.parameters.getRawParameterValue(ids[i]);
         const float expected=hasFactory ? factoryValues[factory-1][i] : 0.0f;
@@ -895,7 +894,7 @@ void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
     const auto* spatial=processor.parameters.getRawParameterValue("spatialWidth");
     if(!spatial || std::abs(spatial->load(std::memory_order_relaxed))>0.01f) modified=true;
     const auto* deuce=processor.parameters.getRawParameterValue("deuceMatch");
-    if(!deuce || (deuce->load(std::memory_order_relaxed)>=0.5f)!=(factory==5 || factory==6))
+    if(!deuce || (deuce->load(std::memory_order_relaxed)>=0.5f)!=(factory==5 || factory==6 || factory>=10))
         modified=true;
     if(factory>=6 && (!processor.usesReferenceClip() ||
                       !processor.usesChainOrderedClip()))
@@ -904,7 +903,7 @@ void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
         modified=true;
     const auto userName=processor.getUserPresetName();
     if(userName.isNotEmpty()) modified=processor.isUserPresetModified();
-    const auto title=userName.isNotEmpty() ? userName : hasFactory && factory<=5 ? presetSelector.getItemText(factory-1) : juce::String(factory>=6 ? "CUSTOM" : defaultPresetName);
+    const auto title=userName.isNotEmpty() ? userName : menuForFactory(factory)!=0 ? presetSelector.getItemText(factory<=5?factory-1:factory-5) : juce::String(factory>=6 ? "CUSTOM" : defaultPresetName);
     auto& properties=presetSelector.getProperties();
     const bool titleChanged=properties.getWithDefault("skellMasterPresetTitle",{}).toString()!=title;
     if(titleChanged) properties.set("skellMasterPresetTitle",title);
@@ -937,14 +936,16 @@ void SkellyMasterAudioProcessorEditor::refreshQualityDisplay() {
     const int requested=processor.getRequestedOversampling();
     const int active=processor.getActiveOversampling();
     const bool pending=active!=0 && active!=requested;
-    const auto label=juce::String(requested)+"x "+(requested==2 ? "ECO" : requested==8 ? "HIGH" : "STANDARD")+(pending ? " *" : "");
-    if(qualityButton.getButtonText()!=label) qualityButton.setButtonText(label);
-    const auto tip=pending
-        ? juce::String("Active ")+juce::String(active)+"x. Requested "+juce::String(requested)
-            +"x; save the project and reinitialize the host audio engine to apply."
-        : juce::String("Oversampling: ")+juce::String(requested)
-            +"x. 2x ECO, 4x STANDARD, 8x HIGH. Changes apply at the next host audio prepare.";
-    if(qualityButton.getTooltip()!=tip) qualityButton.setTooltip(tip);
+    for(int i=0;i<3;++i) {
+        const int factor=2<<i;
+        auto& button=qualityButtons[static_cast<size_t>(i)];
+        const auto label=juce::String(factor)+"x"+(pending && requested==factor?"*":"");
+        if(button.getButtonText()!=label) button.setButtonText(label);
+        if(button.getToggleState()!=(factor==requested))
+            button.setToggleState(factor==requested,juce::dontSendNotification);
+        const auto tip=juce::String(factor)+"x oversampling. Active: "+juce::String(active)+"x. Requested: "+juce::String(requested)+"x. Applies at next host audio prepare.";
+        if(button.getTooltip()!=tip) button.setTooltip(tip);
+    }
 }
 void SkellyMasterAudioProcessorEditor::timerCallback() {
     refreshQualityDisplay();
@@ -1311,9 +1312,9 @@ void SkellyMasterAudioProcessorEditor::paintStatic(juce::Graphics& g) {
     for(float x : {60.0f,249.0f})
         for(float y : {121.0f,273.0f}) hw::screw(g,x,y,0.88f);
     font(g,18,true);g.setColour(hw::gold);
-    // SKELL MAGIC occupies the former duplicate branding line in this panel.
-    font(g,12,true);g.setColour(hw::parchment);
-    text(g,"QUALITY / OVERSAMPLING",61,151,189,15);
+    text(g,"OVERSAMPLING",61,123,189,19);
+    font(g,11,true);g.setColour(hw::parchment);
+    text(g,"ECO     /     STANDARD     /     HIGH",61,172,189,14);
     hw::divider(g,63,191,247,191);
     font(g,13,true);g.setColour(hw::gold);
     text(g,"OUTPUT MONITOR",65,193,178,18);
@@ -1445,10 +1446,11 @@ void SkellyMasterAudioProcessorEditor::resized() {
         const int rowY=row==0?315:485;
         place(knobs[static_cast<size_t>(i)],cellX+15,rowY+5,247,118);
     }
-    place(qualityButton,63,167,184,23);
-    place(fiveBandButton,63,122,184,28);
-    place(bypass,887,29,125,38);
-    place(reset,1024,29,126,38);
+    lookAndFeel.setMenuScale(sx);
+    for(int i=0;i<3;++i) place(qualityButtons[static_cast<size_t>(i)],63+i*62,143,60,29);
+    place(bypass,887,12,125,32);
+    place(reset,1024,12,126,32);
+    place(fiveBandButton,887,47,263,30);
     place(presetSelector,976,228,170,26);
     place(knobs[10],371,685,178,68);
     // Every compact button occupies the full available monitor row;
@@ -1501,22 +1503,23 @@ void SkellyMasterAudioProcessorEditor::loadPresetFile(const juce::File& file) {
 }
 void SkellyMasterAudioProcessorEditor::showPresetMenu() {
     if(presetMenuOpen) return;
-    if(qualityMenuOpen || presetChooserOpen) { presetSelector.hidePopup(); return; }
+    if(presetChooserOpen) { presetSelector.hidePopup(); return; }
     constexpr int saveId=1000, browseId=1001, firstUserId=2000;
     auto files=SkellyMasterAudioProcessor::userPresetDirectory().findChildFiles(
         juce::File::findFiles,false,"*.skellmasterpreset");
     files.sort();
     const int count=juce::jmin(256,files.size());
     const auto userName=processor.getUserPresetName();
-    juce::PopupMenu menu, load;
-    menu.addSectionHeader("FACTORY PRESETS");
-    for(int index=0;index<presetSelector.getNumItems();++index) {
-        const int id=presetSelector.getItemId(index);
-        menu.addItem(id,presetSelector.getItemText(index),true,
-                     userName.isEmpty() && processor.getFactoryPresetId()==id);
-    }
+    juce::PopupMenu menu, load, legacy;
+    const auto addFactory=[&](juce::PopupMenu& target,int id){
+        for(int index=0;index<presetSelector.getNumItems();++index)
+            if(presetSelector.getItemId(index)==id)
+                target.addItem(id,presetSelector.getItemText(index),true,userName.isEmpty() && processor.getFactoryPresetId()==id);
+    };
+    for(int id:{1,11,12,13,5,10}) addFactory(menu,id);
+    for(int id:{2,3,4}) addFactory(legacy,id);
+    menu.addSubMenu("Legacy Presets",legacy);
     menu.addSeparator();
-    menu.addSectionHeader("USER PRESETS");
     menu.addItem(saveId,"Save Preset...");
     load.addItem(browseId,"Browse for Preset...");
     load.addSeparator();
@@ -1531,12 +1534,13 @@ void SkellyMasterAudioProcessorEditor::showPresetMenu() {
     presetMenuOpen=true;
     const auto safe=juce::Component::SafePointer<SkellyMasterAudioProcessorEditor>(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetSelector)
-                           .withMinimumWidth(230).withStandardItemHeight(28),
+                           .withMinimumWidth(juce::jmax(126,juce::roundToInt(getWidth()*190.f/1200.f)))
+                           .withStandardItemHeight(juce::jmax(17,juce::roundToInt(getWidth()*23.f/1200.f))),
         [safe,files,count,saveId,browseId,firstUserId](int id) {
             if(safe==nullptr) return;
             safe->presetMenuOpen=false;
             safe->presetSelector.hidePopup();
-            if(id>=1 && id<=5) {
+            if((id>=1 && id<=5) || (id>=10 && id<=13)) {
                 // Selecting even the current factory explicitly restores it.
                 safe->applyFactoryPreset(id);
                 safe->presetSelector.setSelectedId(id,juce::dontSendNotification);

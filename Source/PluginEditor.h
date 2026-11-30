@@ -33,6 +33,11 @@ private:
         void drawLabel(juce::Graphics&, juce::Label&) override;
         void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
+        juce::Font getPopupMenuFont() override;
+        void setMenuScale(float s) noexcept { menuScale=s; }
+    private:
+        float menuScale=1.f;
+    public:
         juce::Font getLabelFont(juce::Label&) override;
     } lookAndFeel;
 
@@ -79,7 +84,8 @@ private:
     static constexpr int knobCount = 11;
     std::array<juce::Slider, knobCount> knobs;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, knobCount> attachments;
-    juce::TextButton bypass { "BYPASS" }, reset { "RESET" }, qualityButton { "4x" };
+    juce::TextButton bypass { "BYPASS" }, reset { "RESET" };
+    std::array<juce::TextButton,3> qualityButtons {juce::TextButton("2x"),juce::TextButton("4x"),juce::TextButton("8x")};
     // Command items live in the popup, never in the five factory IDs.
     class PresetSelector final : public juce::ComboBox {
     public:
@@ -89,7 +95,7 @@ private:
         }
     };
     PresetSelector presetSelector;
-    bool presetMenuOpen=false, qualityMenuOpen=false, presetChooserOpen=false;
+    bool presetMenuOpen=false, presetChooserOpen=false;
     juce::TextButton fiveBandButton {"SKELL MAGIC"};
     std::unique_ptr<juce::FileChooser> presetChooser;
     int displayedFactory=0;

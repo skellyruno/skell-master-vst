@@ -146,6 +146,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     p.width = parameters.getRawParameterValue("width")->load(std::memory_order_relaxed) * 0.01;
     p.spatialWidth = parameters.getRawParameterValue("spatialWidth")->load(std::memory_order_relaxed) * 0.01;
     p.immersiveWidth=usesImmersiveWidth();
+    p.dimensionalWidth=usesDimensionalWidth();
     p.fiveBandEnhancement=usesFiveBandEnhancement();
     p.enhancedSauce = usesEnhancedSauce();
     p.analogSauce = usesAnalogSauce();
@@ -168,7 +169,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     p.deuceMatch = parameters.getRawParameterValue("deuceMatch")
         ->load(std::memory_order_relaxed) >= 0.5f;
     p.referenceCalibration=usesReferenceCalibration()
-        && getFactoryPresetId()==5 && p.deuceMatch && p.clipBeforeLimiter;
+        && (getFactoryPresetId()==5 || getFactoryPresetId()>=10) && p.deuceMatch && p.clipBeforeLimiter;
 
     // The pre-release DEFAULT was not actually neutral: the always-on
     // -1dB limiter reduced loud incoming audio by ~1.5dB RMS.
@@ -223,18 +224,18 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     // guard even at CLIP=0. Previously published factory IDs 0..6 keep
     // exactly their historical protection and legacy project behavior.
     const int selectedFactory=getFactoryPresetId();
-    const bool newV8Voicing=selectedFactory>=7 && selectedFactory<=9;
+    const bool newV8Voicing=selectedFactory>=7 && selectedFactory<=13;
     const bool requireTruePeak=!p.bypass && (
         deuceMatch || referenceClipGuardHold>0 || newV8Voicing);
     // A sixth, additive factory preset alone enables this API-like post-L2
     // bell. Existing SKELL MASTER and all v1-v7 saved presets stay the same.
     // SKELL MASTER is now calibrated to the five-plugin reference too:
     // same broad final API-like tone as the opt-in 5-PLUGIN MATCH preset.
-    referenceFinalEq.setEnabled((selectedFactory==5 || selectedFactory==6)
+    referenceFinalEq.setEnabled((selectedFactory==5 || selectedFactory==6 || selectedFactory>=10)
                                 && !p.bypass);
     // Only primary factory5 takes the measured current five-plugin tone fit.
     // All other presets and dry bypass remain sample-for-sample unchanged.
-    referenceToneCorrection.setEnabled(selectedFactory==5 && !p.bypass);
+    referenceToneCorrection.setEnabled((selectedFactory==5 || selectedFactory>=10) && !p.bypass);
     referenceToneCorrection.setClipAmount(p.clipper,p.referenceCalibration);
 
     // Reject malformed input BEFORE JUCE's oversampling filter stages.
@@ -355,8 +356,9 @@ juce::AudioProcessorEditor* SkellyMasterAudioProcessor::createEditor() {
 
 void SkellyMasterAudioProcessor::getStateInformation(juce::MemoryBlock& dest) {
     auto snapshot=parameters.copyState();
-    snapshot.setProperty("skellMasterStateVersion",18,nullptr);
+    snapshot.setProperty("skellMasterStateVersion",19,nullptr);
     snapshot.setProperty("skellMasterImmersiveWidth",usesImmersiveWidth()?1:0,nullptr);
+    snapshot.setProperty("skellMasterDimensionalWidth",usesDimensionalWidth()?1:0,nullptr);
     snapshot.setProperty("skellMasterFiveBandEnhancement",usesFiveBandEnhancement()?1:0,nullptr);
     {
         const juce::ScopedLock lock(presetIdentityLock);
@@ -396,6 +398,8 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
         snapshot.setProperty("skellMasterOversampling",getRequestedOversampling(),nullptr);
         setFiveBandEnhancementEnabled(previousVersion>=18 && snapshot.getProperty("skellMasterFiveBandEnhancement",0).toString()=="1");
         snapshot.setProperty("skellMasterFiveBandEnhancement",usesFiveBandEnhancement()?1:0,nullptr);
+        setDimensionalWidthEnabled(previousVersion>=19 && snapshot.getProperty("skellMasterDimensionalWidth",0).toString()=="1");
+        snapshot.setProperty("skellMasterDimensionalWidth",usesDimensionalWidth()?1:0,nullptr);
         setImmersiveWidthEnabled(previousVersion>=17 && snapshot.getProperty("skellMasterImmersiveWidth",0).toString()=="1");
         snapshot.setProperty("skellMasterImmersiveWidth",usesImmersiveWidth()?1:0,nullptr);
         setCompressionMakeupEnabled(previousVersion>=16 &&
@@ -457,9 +461,9 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
             // 10 is a saturating sentinel for the new factory IDs 7-9.
             // Old v7 snapshots remain limited to identity6, v1-v6 to5.
             parsedFactoryPreset=juce::jmin(
-                10,parsedFactoryPreset*10+static_cast<int>(character-'0'));
+                14,parsedFactoryPreset*10+static_cast<int>(character-'0'));
         }
-        const int maxIdForVersion=previousVersion>=8 ? 9
+        const int maxIdForVersion=previousVersion>=19 ? 13 : previousVersion>=8 ? 9
             : previousVersion>=7 ? 6 : 5;
         const int restoredFactoryPreset=validFactoryPreset
             ? juce::jmin(maxIdForVersion,parsedFactoryPreset) : 0;
@@ -540,7 +544,7 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
             spatialState.setProperty("value",0.0f,nullptr);
             snapshot.appendChild(spatialState,nullptr);
         }
-        snapshot.setProperty("skellMasterStateVersion",18,nullptr);
+        snapshot.setProperty("skellMasterStateVersion",19,nullptr);
         parameters.replaceState(snapshot);
         const juce::ScopedLock lock(presetIdentityLock);
         userPresetName=snapshot.getProperty("skellMasterUserPresetName",{}).toString().substring(0,128);
@@ -566,6 +570,7 @@ juce::String SkellyMasterAudioProcessor::presetFingerprint() const {
         << int(usesCompressionMakeup()) << int(usesImmersiveWidth());
     // False adds nothing: existing V17 named-preset fingerprints stay clean.
     if(usesFiveBandEnhancement()) result << ";fiveband";
+    if(usesDimensionalWidth()) result << ";dimensional";
     return result; // Oversampling is a separate project/quality preference.
 }
 juce::String SkellyMasterAudioProcessor::getUserPresetName() const {
@@ -611,7 +616,7 @@ juce::Result SkellyMasterAudioProcessor::loadUserPreset(const juce::File& file) 
     auto xml=getXmlFromBinary(bytes.getData(),static_cast<int>(bytes.getSize()));
     if(!xml || !xml->hasTagName(parameters.state.getType()) ||
        xml->getIntAttribute("skellMasterStateVersion",0)<16 ||
-       xml->getIntAttribute("skellMasterStateVersion",0)>18)
+       xml->getIntAttribute("skellMasterStateVersion",0)>19)
         return juce::Result::fail("Unsupported Skell Master preset.");
     const auto tree=juce::ValueTree::fromXml(*xml);
     // Check every known parameter before mutating the current processor.

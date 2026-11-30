@@ -465,6 +465,29 @@ int main() {
     }
     std::cout<<"PASS: V17 immersive Width nine rates, neutral, mono, anti-phase, mid and bass bounds\n";
 
+    // V23 dimensional width: independent fixture, no added center energy.
+    for(double sr:{44100.,48000.,88200.,96000.,176400.,192000.,352800.,384000.,768000.}) {
+        DimensionalWidth d,m,a;d.prepare(sr);m.prepare(sr);a.prepare(sr);
+        for(int i=0;i<10000;++i) {
+            double x=.3*std::sin(i*.1),y=.2*std::cos(i*.2),l=x,r=y;
+            d.process(l,r,0);require(l==x&&r==y,"dimensional zero exact");
+            l=x;r=x;m.process(l,r,1);require(l==x&&r==x,"dimensional mono exact");
+            l=x;r=-x;a.process(l,r,1);require(l==x&&r==-x,"dimensional anti phase exact");
+        }
+        for(double f:{60.,150.,500.,1000.,2000.,7000.,12000.}) {
+            d.reset();double in=0.,out=0.;
+            for(int i=0;i<int(sr*.4);++i) {
+                const double mid=.25*std::sin(2*detail::pi*f*i/sr),side=.05*std::cos(2*detail::pi*f*i/sr);
+                double l=mid+side,r=mid-side;d.process(l,r,1);
+                require(std::isfinite(l)&&std::isfinite(r)&&std::abs((l+r)*.5-mid)<1e-12,"dimensional center invariant");
+                if(i>sr*.2){in+=side*side;out+=.25*(l-r)*(l-r);}
+            }
+            const double db=10*std::log10(out/in);
+            require(f==60.?std::abs(db)<1.:db<10.,"dimensional side bounds");
+        }
+    }
+    std::cout<<"PASS: dimensional width nine rates, center and bass protection\n";
+
     // Optional shared five-band engine preserves factory ranges even
     // when explicitly enabled, while high controls exercise real DSP.
     for(double sr:{88200.,176400.,384000.,768000.}) {

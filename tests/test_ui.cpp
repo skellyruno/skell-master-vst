@@ -355,7 +355,7 @@ int main() {
                     ++presetCount; interactive.push_back(box);
                 }
             }
-            check(sliderCount==11 && buttonCount==7 && presetCount==1,
+            check(sliderCount==11 && buttonCount==9 && presetCount==1,
                   "missing mastering controls, monitor buttons or preset dropdown");
             for (size_t i=0;i<interactive.size();++i)
                 for (size_t j=i+1;j<interactive.size();++j)
@@ -433,7 +433,7 @@ int main() {
         for(const int width : {620,702,1200}) {
             editor.setSize(width,juce::roundToInt(width*760.0/1200.0));
             const auto bounds=preset->getBounds();
-            check(fiveBand->getButtonText()=="SKELL MAGIC" && fiveBand->getBounds().getCentreX()<width/4 && fiveBand->getY()>editor.getHeight()*0.14 && fiveBand->getBottom()<editor.getHeight()*0.21,"MAGIC toggle in upper-left monitoring box");
+            check(fiveBand->getButtonText()=="SKELL MAGIC" && fiveBand->getBounds().getCentreX()>width*.70 && fiveBand->getY()>bypass->getBottom()-1 && fiveBand->getBottom()<editor.getHeight()*.11,"MAGIC beneath header buttons");
             check(editor.getComponentAt(fiveBand->getBounds().getCentre())==fiveBand,"five-band hit area unobstructed");
             const int middleY=bounds.getCentreY();
             for(const int xx : {bounds.getX()+3,bounds.getCentreX(),
@@ -541,9 +541,9 @@ int main() {
         clear->onClick();
         check(std::abs(processor.parameters.getRawParameterValue("drive")->load()-beforeDrive)<.001f,
               "passive output monitoring modified audio");
-        check(preset->getNumItems()==5
+        check(preset->getNumItems()==9
               && preset->getItemId(0)==1 && preset->getItemId(4)==5,
-              "preset menu must contain only the five core presets");
+              "preset menu must preserve original identities and add four new ones");
         check(preset->getSelectedId()==0 && preset->getText().isEmpty()
               && !static_cast<bool>(preset->getProperties().getWithDefault(
                   "skellMasterPresetModified",false)),
@@ -601,6 +601,13 @@ int main() {
             check((processor.parameters.getRawParameterValue("deuceMatch")->load()>=.5f)
                   ==(oldId==5),
                   "published Deuce Match factory state changed");
+        }
+        preset->setSelectedId(10,juce::sendNotificationSync);
+        check(processor.getFactoryPresetId()==10 && processor.parameters.getRawParameterValue("clipper")->load()==0.f,"no clip preset");
+        check(processor.parameters.getRawParameterValue("input")->load()==5.f && processor.parameters.getRawParameterValue("deuceMatch")->load()>=.5f,"no clip preserves master chain");
+        for(int id:{11,12,13}) {
+            preset->setSelectedId(id,juce::sendNotificationSync);
+            check(processor.getFactoryPresetId()==id && processor.parameters.getRawParameterValue("deuceMatch")->load()>=.5f,"new reference-derived voicing");
         }
         // User-reference-matched starting point: deliberately uses only the
         // existing 11 stable APVTS parameter IDs; old presets stay unchanged.
@@ -829,7 +836,7 @@ int main() {
                     if(combo->getComponentID()=="skell-master-preset") v6Menu=combo;
             check(v6Menu!=nullptr,"v6 mode switching menu must be accessible");
             if(v6Menu) {
-                check(v6Menu->getNumItems()==5
+                check(v6Menu->getNumItems()==9
                       && oldV6.usesReferenceClip() && !oldV6.usesChainOrderedClip(),
                       "opening the simplified menu must retain v6 clip topology");
             }

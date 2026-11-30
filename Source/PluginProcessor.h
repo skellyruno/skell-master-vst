@@ -40,7 +40,7 @@ public:
 
     // Factory selector identity is UI state, not an automatable parameter.
     void setFactoryPresetId(int presetId) noexcept {
-        factoryPresetId.store(juce::jlimit(0, 9, presetId), std::memory_order_relaxed);
+        factoryPresetId.store(juce::jlimit(0, 13, presetId), std::memory_order_relaxed);
     }
     int getFactoryPresetId() const noexcept {
         return factoryPresetId.load(std::memory_order_relaxed);
@@ -73,6 +73,8 @@ public:
 
     bool usesFiveBandEnhancement() const noexcept { return fiveBandEnhancementEnabled.load(std::memory_order_relaxed); }
     void setFiveBandEnhancementEnabled(bool v) noexcept { fiveBandEnhancementEnabled.store(v,std::memory_order_relaxed); }
+    bool usesDimensionalWidth() const noexcept { return dimensionalWidthEnabled.load(std::memory_order_relaxed); }
+    void setDimensionalWidthEnabled(bool v) noexcept { dimensionalWidthEnabled.store(v,std::memory_order_relaxed); }
     bool usesImmersiveWidth() const noexcept { return immersiveWidthEnabled.load(std::memory_order_relaxed); }
     void setImmersiveWidthEnabled(bool v) noexcept { immersiveWidthEnabled.store(v,std::memory_order_relaxed); }
     bool usesEfficientDepth() const noexcept { return efficientDepthEnabled.load(std::memory_order_relaxed); }
@@ -155,6 +157,7 @@ private:
     std::atomic<bool> adaptiveCompressionEnabled { true };
     std::atomic<bool> compressionMakeupEnabled { true };
     std::atomic<bool> immersiveWidthEnabled { true };
+    std::atomic<bool> dimensionalWidthEnabled { true };
     std::atomic<bool> fiveBandEnhancementEnabled { false };
     int referenceClipGuardHold = 0;
     int activeChannels = 2;

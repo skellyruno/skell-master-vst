@@ -4,6 +4,7 @@
 #include "DepthWidth.h"
 #include "SpatialSeparation.h"
 #include "ImmersiveWidth.h"
+#include "DimensionalWidth.h"
 #include "PeakWindow.h"
 #include "AnalogSauce.h"
 #include "CompressionMakeup.h"
@@ -372,6 +373,7 @@ struct MasterParameters {
     double width = 1.0;     // Legacy V10/V11: 0..1.6, 1 neutral
     double spatialWidth = 0.0; // V12: 0..1 creative stereo separation
     bool immersiveWidth = false; // V17 new-session wider midband
+    bool dimensionalWidth = false; // V23 explicit new stereo law
     bool fiveBandEnhancement = false; // opt-in creative mode, never implicit
     bool enhancedSauce = false; // opt-in; old saved states remain exact
     bool analogSauce = false; // V13 parallel coloration above 20% only
@@ -847,6 +849,7 @@ public:
         spatialAmount.prepare(rate, 45, 0);
         spatialSeparation.prepare(rate);
         immersiveWidth.prepare(rate);
+        dimensionalWidth.prepare(rate);
         creativeEnhancer.prepare(rate);
         creativeBlend.prepare(rate, 35, 0.0);
         sauceEnhanceMix.prepare(rate, 35, 0);
@@ -935,6 +938,7 @@ public:
         spatialAmount.snap(0.0);
         spatialSeparation.reset();
         immersiveWidth.reset();
+        dimensionalWidth.reset();
         creativeEnhancer.reset();
         creativeBlend.snap(0.0);
         creativeWasActive=false;
@@ -964,11 +968,12 @@ public:
     void setParameters(const MasterParameters& p) noexcept {
         referenceCalibration=p.referenceCalibration;
         efficientDepthMode=p.efficientDepth;
-        if(immersiveWidthMode!=p.immersiveWidth) {
-            spatialSeparation.reset(); immersiveWidth.reset();
+        if(immersiveWidthMode!=p.immersiveWidth || dimensionalWidthMode!=p.dimensionalWidth) {
+            spatialSeparation.reset(); immersiveWidth.reset(); dimensionalWidth.reset();
             spatialWasActive=false;
         }
         immersiveWidthMode=p.immersiveWidth;
+        dimensionalWidthMode=p.dimensionalWidth;
         creativeBlend.setTarget(p.fiveBandEnhancement && !p.bypass ? 1.0 : 0.0);
         adaptiveCompressionMode=p.adaptiveCompression && !p.bypass;
         compressionMakeupMode=p.compressionMakeup && !p.bypass;
@@ -1155,13 +1160,14 @@ public:
             stereoImager.process(l, r, s-sauceMix*std::max(0.0,s-0.20), widthChange, depthMix, efficientDepthMode);
         // A separate, additive control leaves all old Width automation intact.
         // At zero, skip the new stage entirely and retain the bit-exact path.
-        const double legacySpatial=spatialChange*(1.0-mode);
+        const double legacySpatial=dimensionalWidthMode ? spatialChange : spatialChange*(1.0-mode);
         if(channels==2 && legacySpatial>1.e-8) {
-            if(immersiveWidthMode) immersiveWidth.process(l,r,legacySpatial);
+            if(dimensionalWidthMode) dimensionalWidth.process(l,r,legacySpatial);
+            else if(immersiveWidthMode) immersiveWidth.process(l,r,legacySpatial);
             else spatialSeparation.process(l,r,legacySpatial);
             spatialWasActive=true;
         } else if(spatialWasActive) {
-            spatialSeparation.reset(); immersiveWidth.reset();
+            spatialSeparation.reset(); immersiveWidth.reset(); dimensionalWidth.reset();
             spatialWasActive=false;
         }
 
@@ -1172,7 +1178,7 @@ public:
         if(mode>1.e-9) {
             const double driveExtra=clamp((d-.20)/.80,0.,1.);
             creativeEnhancer.setAmounts(mode*extra*extra*(3.-2.*extra),
-                                        channels==2 ? mode*spatialChange : 0.,
+                                        channels==2 && !dimensionalWidthMode ? mode*spatialChange : 0.,
                                         mode*.65*driveExtra);
             creativeEnhancer.process(l,r);
             creativeWasActive=true;
@@ -1435,6 +1441,8 @@ private:
     bool analogWasActive=false;
     SpatialSeparation spatialSeparation;
     ImmersiveWidth immersiveWidth;
+    DimensionalWidth dimensionalWidth;
+    bool dimensionalWidthMode=false;
     skellcore::experimental::FiveBandEnhancer creativeEnhancer;
     detail::Smoother creativeBlend;
     bool creativeWasActive=false;

@@ -265,14 +265,14 @@ static int applyCommandLineOverrides(juce::AudioPluginInstance& instance,
         const std::string option=argv[i];
         if(option=="--factory") {
             const std::string value=argv[i+1];
-            require(value.size()==1 && value[0]>='1' && value[0]<='9',
-                    "Hosted factory identity must be an integer 1..9");
-            factoryId=static_cast<int>(value[0]-'0');
+            require(value.size()<=2 && !value.empty() && value.find_first_not_of("0123456789")==std::string::npos,"Hosted factory identity must be an integer 1..13");
+            factoryId=std::stoi(value);
+            require(factoryId>=1 && factoryId<=13,"factory range");
         }
     }
     // Frozen published 1..5 and opt-in v7/v8 additions. Keep this fixture
     // independent of the UI constants: host and UI regressions detect drift.
-    static constexpr float factoryValues[9][11]={
+    static constexpr float factoryValues[13][11]={
         {0,0,0,0,0,0,0,0,0,0,0},
         {0,15,18,10,0,0,12,0,0,0,0},
         {0,8,12,7,0,0,0,22,0,0,0},
@@ -281,7 +281,11 @@ static int applyCommandLineOverrides(juce::AudioPluginInstance& instance,
         {4,8,17,11,-1,3,20,0,0,0,35},
         {0,15,15,8,2,-1,20,0,0,0,0},
         {-2,8,6,4,0,1,0,60,0,0,0},
-        {0,12,14,11,0,1,8,8,2,0,20}
+        {0,12,14,11,0,1,8,8,2,0,20},
+        {5,8,20,11,-1,3,12,0,0,3,0},
+        {4,14,21,11,0,1,16,0,0,3,22},
+        {4,8,15,8,-1,3,12,22,0,3,20},
+        {6,12,24,16,-1,3,16,4,0,3,50}
     };
     static constexpr const char* factoryNames[11]={
         "Input","Drive","Glue","Dynamics","Lows","Highs",
@@ -292,7 +296,7 @@ static int applyCommandLineOverrides(juce::AudioPluginInstance& instance,
             setParameterByName(instance,factoryNames[k],
                                factoryValues[factoryId-1][k]);
         setBoolParameterByName(instance,"Deuce Match",
-                               factoryId==5 || factoryId==6);
+                               factoryId==5 || factoryId==6 || factoryId>=10);
     }
     for (int i = firstOption; i < argc;) {
         const std::string option = argv[i++];
@@ -771,7 +775,7 @@ int main(int argc, char** argv) {
             // Original published factories retain their legacy sample
             // guard for saved-project parity.
             if (deuceMatchEnabled || referenceClipEnabled || creativeDepthGuard || strongMakeupGuard || fiveBandGuard ||
-                (requestedFactory>=7 && requestedFactory<=9)) {
+                (requestedFactory>=7 && requestedFactory<=13)) {
                 // The production guard uses a rate-adaptive 0.5/0.45/0.4dB margin at 44.1/48/96kHz. The hosted
                 // 48-tap monitor must remain 0.1dB below the configured
                 // true-peak target; portable tests also check an independent 16x oracle.
