@@ -45,7 +45,10 @@ private:
     void paintStatic(juce::Graphics&);
     void drawMeter(juce::Graphics&, juce::Rectangle<float>, float, float,
                    const juce::String&, bool staticOnly=false) const;
-    void drawReduction(juce::Graphics&, bool staticOnly=false) const;
+    void drawMonitor(juce::Graphics&, bool staticOnly=false) const;
+    void selectMonitorPage(int page);
+    void refreshMonitorSnapshot();
+    void computeMonitorSpectrum();
     void drawScrew(juce::Graphics&, float, float) const;
     void resetToDefaults();
     void applyFactoryPreset(int presetId);
@@ -96,7 +99,17 @@ private:
     };
     PresetSelector presetSelector;
     bool presetMenuOpen=false, presetChooserOpen=false;
-    juce::TextButton fiveBandButton {"SKELL MAGIC"};
+    juce::TextButton fiveBandButton {"MAGIC OFF"};
+    std::array<juce::TextButton,4> pageButtons {juce::TextButton("ST"),juce::TextButton("MAG"),juce::TextButton("INFO"),juce::TextButton("WAVE")};
+    std::uint32_t monitorSession=0;
+    int monitorPage=0, monitorIdleTicks=0;
+    bool monitorValid=false;
+    std::unique_ptr<skelly::MonitorCapture::Snapshot> monitorFrame=std::make_unique<skelly::MonitorCapture::Snapshot>();
+    juce::dsp::FFT monitorFFT{12};
+    std::array<float,skelly::MonitorCapture::frames*2> monitorFFTData{};
+    std::array<float,skelly::MonitorCapture::frames> monitorWindow{};
+    std::array<float,5> inputSpectrum{},outputSpectrum{};
+    float monitorCorrelation=0.f;
     std::unique_ptr<juce::FileChooser> presetChooser;
     int displayedFactory=0;
     std::array<juce::TextButton,3> monitorButtons {juce::TextButton("PEAK"), juce::TextButton("TRUE"), juce::TextButton("CLEAR")};

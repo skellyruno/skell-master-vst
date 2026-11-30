@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "DSP/MasteringEngine.h"
 #include "DSP/LoudnessMeter.h"
+#include "DSP/MonitorCapture.h"
 #include "DSP/PostLimiterPresencePrototype.h"
 #include <atomic>
 #include <memory>
@@ -97,6 +98,19 @@ public:
     float consumePeakRight() noexcept { return peakRight.exchange(0.0f, std::memory_order_relaxed); }
     float consumeMaxReduction() noexcept { return reduction.exchange(0.0f, std::memory_order_relaxed); }
     float consumeTruePeak() noexcept { return truePeak.exchange(0.0f, std::memory_order_relaxed); }
+    std::uint32_t beginMonitoring() noexcept {
+        const auto serial=++monitorSerial;
+        monitorEpoch.store(serial,std::memory_order_release);
+        return serial;
+    }
+    void endMonitoring(std::uint32_t serial) noexcept {
+        monitorEpoch.compare_exchange_strong(serial,0,std::memory_order_acq_rel);
+    }
+    bool consumeMonitorSnapshot(skelly::MonitorCapture::Snapshot& frame) noexcept {
+        return monitorCapture->consume(frame);
+    }
+    int getMonitorPage() const noexcept { return monitorPage.load(std::memory_order_relaxed); }
+    void setMonitorPage(int page) noexcept { monitorPage.store(juce::jlimit(0,3,page),std::memory_order_relaxed); }
     float getMomentaryLufs() const noexcept { return momentaryLufs.load(std::memory_order_relaxed); }
     float getShortTermLufs() const noexcept { return shortTermLufs.load(std::memory_order_relaxed); }
     // Keep the old 4x constant for existing consumers; settings are sampled
@@ -136,6 +150,10 @@ private:
     std::atomic<float> truePeak { 0.0f };
     std::atomic<float> rmsLeft {0.f}, rmsRight {0.f};
     double rmsPowerL=0., rmsPowerR=0.;
+    std::unique_ptr<skelly::MonitorCapture> monitorCapture=std::make_unique<skelly::MonitorCapture>();
+    std::atomic<std::uint32_t> monitorEpoch{0};
+    std::uint32_t monitorSerial=0; // message thread only
+    std::atomic<int> monitorPage{0}; // UI only, persists across editor reopen
     skelly::StereoTruePeakMonitor truePeakMonitor;
     // Opt-in five-plugin factory #6 only. Final host-rate EQ after L2.
     skelly::detail::ReferenceFinalEq referenceFinalEq;

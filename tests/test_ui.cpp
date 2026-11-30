@@ -355,7 +355,7 @@ int main() {
                     ++presetCount; interactive.push_back(box);
                 }
             }
-            check(sliderCount==11 && buttonCount==9 && presetCount==1,
+            check(sliderCount==11 && buttonCount==12 && presetCount==1,
                   "missing mastering controls, monitor buttons or preset dropdown");
             for (size_t i=0;i<interactive.size();++i)
                 for (size_t j=i+1;j<interactive.size();++j)
@@ -407,6 +407,7 @@ int main() {
         juce::TextButton* bypass=nullptr;
         juce::TextButton* reset=nullptr;
         juce::TextButton* fiveBand=nullptr;
+        std::array<juce::TextButton*,4> monitorPages{};
         for (int i=0;i<editor.getNumChildComponents();++i) {
             auto* component=editor.getChildComponent(i);
             if (auto* slider=dynamic_cast<juce::Slider*>(component)) {
@@ -418,7 +419,10 @@ int main() {
             if (auto* button=dynamic_cast<juce::TextButton*>(component)) {
                 if (button->getButtonText()=="BYPASS") bypass=button;
                 if (button->getButtonText()=="RESET") reset=button;
-                if (button->getComponentID()=="utility-five-band") fiveBand=button;
+                if (button->getComponentID()=="skell-monitor-magic-toggle") fiveBand=button;
+                for(int page=0;page<4;++page)
+                    if(button->getComponentID()=="skell-monitor-page-"+juce::String(page))
+                        monitorPages[static_cast<size_t>(page)]=button;
                 check(button->getButtonText()!="SAVE" && button->getButtonText()!="LOAD","preset commands belong only in preset menu");
                 if (button->getButtonText()=="PEAK") peak=button;
                 if (button->getButtonText()=="TRUE") truePeak=button;
@@ -433,8 +437,16 @@ int main() {
         for(const int width : {620,702,1200}) {
             editor.setSize(width,juce::roundToInt(width*760.0/1200.0));
             const auto bounds=preset->getBounds();
-            check(fiveBand->getButtonText()=="SKELL MAGIC" && fiveBand->getBounds().getCentreX()>width*.70 && fiveBand->getY()>bypass->getBottom()-1 && fiveBand->getBottom()<editor.getHeight()*.11,"MAGIC beneath header buttons");
-            check(editor.getComponentAt(fiveBand->getBounds().getCentre())==fiveBand,"five-band hit area unobstructed");
+            check(!fiveBand->isVisible(),"MAGIC hidden outside analyzer");
+            const bool previousMagic=processor.usesFiveBandEnhancement();
+            for(int page:{1,2,3,0}) {
+                auto* button=monitorPages[static_cast<size_t>(page)];
+                check(button!=nullptr && editor.getComponentAt(button->getBounds().getCentre())==button,"monitor page hit target");
+                button->onClick();
+                check(processor.getMonitorPage()==page && fiveBand->isVisible()==(page==1),"page selection controls MAGIC visibility");
+                check(processor.usesFiveBandEnhancement()==previousMagic,"page changes never change DSP");
+                if(page==1)check(editor.getComponentAt(fiveBand->getBounds().getCentre())==fiveBand,"analyzer MAGIC hit target");
+            }
             const int middleY=bounds.getCentreY();
             for(const int xx : {bounds.getX()+3,bounds.getCentreX(),
                                 bounds.getRight()-5})

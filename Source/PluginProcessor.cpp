@@ -82,6 +82,7 @@ void SkellyMasterAudioProcessor::prepareToPlay(double sampleRate, int maxBlock) 
     defaultDryMixInitialized = false;
     truePeakMonitor.reset();
     loudnessMonitor.prepare(sampleRate,activeChannels);
+    monitorCapture->resetProducer();
     peakLeft.store(0); peakRight.store(0); reduction.store(0); truePeak.store(0);
     rmsPowerL=rmsPowerR=0.; rmsLeft.store(0); rmsRight.store(0);
     momentaryLufs.store(-100.0f); shortTermLufs.store(-100.0f);
@@ -116,6 +117,7 @@ void SkellyMasterAudioProcessor::reset() {
     safetyGuard.reset();
     truePeakMonitor.reset();
     loudnessMonitor.reset();
+    monitorCapture->resetProducer();
     peakLeft.store(0); peakRight.store(0); reduction.store(0); truePeak.store(0);
     rmsPowerL=rmsPowerR=0.; rmsLeft.store(0); rmsRight.store(0);
     momentaryLufs.store(-100.0f); shortTermLufs.store(-100.0f);
@@ -243,6 +245,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     // contaminate IIR filter memory and persist long after the bad sample.
     // The generous +48 dBFS guard only affects otherwise pathological audio
     // and keeps extreme finite values from overflowing internal arithmetic.
+    const auto captureEpoch=monitorEpoch.load(std::memory_order_acquire);
     constexpr float maxHostSample = 256.0f;
     for (int channel = 0; channel < channels; ++channel) {
         float* inputSamples = buffer.getWritePointer(channel);
@@ -255,7 +258,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
             // Keep history through wet processing for automation back to DEFAULT.
             defaultDryDelay.pushSample(channel, inputSamples[i]);
             const float drySample = defaultDryDelay.popSample(channel);
-            if (useDefaultDry) drySamples[i] = drySample;
+            if (useDefaultDry || captureEpoch!=0) drySamples[i] = drySample;
         }
     }
 
@@ -328,6 +331,11 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
             : truePeakMonitor.process(readL[i], readR[i]));
         loudnessMonitor.process(readL[i], readR[i]);
     }
+    if(captureEpoch!=0)
+        monitorCapture->push(defaultDry.getReadPointer(0),
+            channels==2 ? defaultDry.getReadPointer(1) : defaultDry.getReadPointer(0),
+            readL,readR,static_cast<std::size_t>(samples),getSampleRate(),captureEpoch);
+    else monitorCapture->resetProducer();
     // Post-output RMS, block energy with 300ms averaging. Readouts and
     // peak holds are independent; none of these values feeds audio.
     const double rmsAlpha=1.-std::exp(-samples/(std::max(1.,getSampleRate())*.300));

@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace {
-constexpr int expectedControls = 21; // 11 knobs, 9 buttons and 1 preset dropdown
+constexpr int expectedControls = 24; // 11 knobs, 12 buttons and 1 preset dropdown (+ MAGIC on analyzer)
 void setValue(SkellyMasterAudioProcessor& p, const char* id, float plainValue) {
     if (auto* param = p.parameters.getParameter(id))
         param->setValueNotifyingHost(param->convertTo0to1(plainValue));
@@ -71,8 +71,11 @@ juce::StringArray inspect(SkellyMasterAudioProcessorEditor& editor) {
                 issues.add("Interactive controls overlap");
         rectangles.push_back(bounds);
     }
-    if (count != expectedControls)
-        issues.add("Expected 11 rotary controls, nine buttons and one preset dropdown, found " + juce::String(count));
+    int expected=expectedControls;
+    for(int i=0;i<editor.getNumChildComponents();++i)
+        if(auto* child=editor.getChildComponent(i);child->getComponentID()=="skell-monitor-magic-toggle" && child->isVisible())++expected;
+    if (count != expected)
+        issues.add("Unexpected monitor/control count " + juce::String(count));
     return issues;
 }
 } // namespace
@@ -132,6 +135,7 @@ int main(int argc, char** argv) {
                 }
             }
             resetValues(processor);
+            processor.reset();
             // A new scene must never inherit the prior scene's preset label.
             // Reset the UI selection without changing freshly reset DSP values.
             for(int child=0;child<editor.getNumChildComponents();++child)
@@ -174,6 +178,23 @@ int main(int argc, char** argv) {
                             combo->setSelectedId(11,juce::sendNotificationSync);
                             synchronizeControls(editor,processor);
                         }
+            const int page=scene.mode==8?1:scene.mode==4?2:scene.mode==5?3:0;
+            for(int child=0;child<editor.getNumChildComponents();++child)
+                if(auto* button=dynamic_cast<juce::TextButton*>(editor.getChildComponent(child)))
+                    if(button->getComponentID()=="skell-monitor-page-"+juce::String(page))button->onClick();
+            if(scene.mode!=0) {
+                juce::AudioBuffer<float> audio(2,512);juce::MidiBuffer midi;
+                for(int block=0;block<24;++block) {
+                    for(int n=0;n<512;++n) {
+                        const double time=(block*512+n)/48000.;
+                        const float common=.22f*static_cast<float>(std::sin(2.*3.141592653589793*220.*time));
+                        const float side=.10f*static_cast<float>(std::sin(2.*3.141592653589793*907.*time));
+                        audio.setSample(0,n,common+side);audio.setSample(1,n,common-side);
+                    }
+                    processor.processBlock(audio,midi);
+                }
+                juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();
+            }
         };
         options.inspect = [&] { return inspect(editor); };
         options.mustDiffer = quick

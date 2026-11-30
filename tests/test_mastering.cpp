@@ -1,6 +1,7 @@
 #include "experimental/SpectralColorGuard.h"
 #include "../Source/DSP/MasteringEngine.h"
 #include "../Source/DSP/LoudnessMeter.h"
+#include "../Source/DSP/MonitorCapture.h"
 #include "experimental/ProgramRecovery.h"
 #include <algorithm>
 #include <chrono>
@@ -63,6 +64,23 @@ private:
 };
 
 int main() {
+    {
+        using Capture=skelly::MonitorCapture;
+        auto capture=std::make_unique<Capture>();
+        auto snapshot=std::make_unique<Capture::Snapshot>();
+        std::array<float,Capture::frames> l{},r{};
+        for(size_t i=0;i<l.size();++i){l[i]=static_cast<float>(i)*.0001f;r[i]=-l[i];}
+        capture->push(l.data(),r.data(),l.data(),r.data(),257,44100.,1);
+        require(!capture->consume(*snapshot),"monitor partial frame not published");
+        capture->push(l.data()+257,r.data()+257,l.data()+257,r.data()+257,Capture::frames-257,44100.,1);
+        capture->push(r.data(),l.data(),r.data(),l.data(),Capture::frames,44100.,1);
+        require(capture->consume(*snapshot)&&snapshot->outL==l&&snapshot->outR==r,"monitor does not overwrite unread frame");
+        require(Capture::correlation(*snapshot)==-1.,"monitor anti phase");
+        capture->push(l.data(),l.data(),l.data(),l.data(),10,44100.,1);
+        capture->push(r.data(),r.data(),r.data(),r.data(),Capture::frames,96000.,2);
+        require(capture->consume(*snapshot)&&snapshot->epoch==2&&snapshot->outL==r&&Capture::correlation(*snapshot)==1.,"monitor epoch/rate and mono");
+        std::cout<<"PASS: observational monitor snapshot and correlation\n";
+    }
     // Windows CTest captures stdout through a pipe: flush each regression
     // stage so a late test crash identifies the last passing block.
     std::cout << std::unitbuf;

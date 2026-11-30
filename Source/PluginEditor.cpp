@@ -700,12 +700,31 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
         addAndMakeVisible(button);
     }
     refreshQualityDisplay();
-    fiveBandButton.setComponentID("utility-five-band");
+    fiveBandButton.setComponentID("skell-monitor-magic-toggle");
     fiveBandButton.setClickingTogglesState(true);
     fiveBandButton.setTooltip("SKELL MAGIC: optional five-band enhancement. Sauce and Drive above 20%, plus Width, use shared multiband processing. Original factory sound remains protected.");
     fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
-    fiveBandButton.onClick=[this]{ processor.setFiveBandEnhancementEnabled(fiveBandButton.getToggleState()); refreshPresetDisplay(); };
-    addAndMakeVisible(fiveBandButton);
+    fiveBandButton.onClick=[this]{
+        processor.setFiveBandEnhancementEnabled(fiveBandButton.getToggleState());
+        fiveBandButton.setButtonText(fiveBandButton.getToggleState()?"MAGIC ON":"MAGIC OFF");
+        refreshPresetDisplay();
+    };
+    addChildComponent(fiveBandButton);
+    const char* pageTips[]={"Stereo Dimension: output mid/side vectorscope",
+        "Magic Analyzer: five-band input/output spectrum and enhancement switch",
+        "Master Intelligence: momentary/short-term LUFS, gain reduction and correlation",
+        "Signal Lens: live stereo waveform"};
+    for(int i=0;i<4;++i) {
+        auto& button=pageButtons[static_cast<size_t>(i)];
+        button.setComponentID("skell-monitor-page-"+juce::String(i));
+        button.setTooltip(pageTips[i]);
+        button.onClick=[this,i]{ selectMonitorPage(i); };
+        addAndMakeVisible(button);
+    }
+    for(size_t i=0;i<monitorWindow.size();++i)
+        monitorWindow[i]=.5f-.5f*std::cos(2.f*pi*static_cast<float>(i)/static_cast<float>(monitorWindow.size()-1));
+    monitorSession=processor.beginMonitoring();
+    selectMonitorPage(processor.getMonitorPage());
     for (int i=0;i<presetSelector.getNumChildComponents();++i)
         if (auto* label=dynamic_cast<juce::Label*>(
                 presetSelector.getChildComponent(i)))
@@ -739,6 +758,7 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
 
 SkellyMasterAudioProcessorEditor::~SkellyMasterAudioProcessorEditor() {
     stopTimer();
+    processor.endMonitoring(monitorSession);
     presetSelector.openMenu={};
     if(presetMenuOpen) {
         presetMenuOpen=false;
@@ -954,6 +974,9 @@ void SkellyMasterAudioProcessorEditor::timerCallback() {
     refreshQualityDisplay();
     if(fiveBandButton.getToggleState()!=processor.usesFiveBandEnhancement())
         fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
+    const juce::String magicLabel=processor.usesFiveBandEnhancement()?"MAGIC ON":"MAGIC OFF";
+    if(fiveBandButton.getButtonText()!=magicLabel)fiveBandButton.setButtonText(magicLabel);
+    refreshMonitorSnapshot();
     // A host may restore state while the editor is already open. Keep the
     // non-automatable factory label synchronized without reapplying DSP values.
     const int restoredPreset=processor.getFactoryPresetId();
@@ -1205,56 +1228,135 @@ void SkellyMasterAudioProcessorEditor::drawMeter(
                            27.0f,2.3f);
 }
 
-void SkellyMasterAudioProcessorEditor::drawReduction(juce::Graphics& g, bool staticOnly) const {
-    if(staticOnly) {
-    // Hardware GR module: the electronic display and LED ladder are
-    // physically DARK at idle. No ghost 0, dB text, or grey inactive bars.
-    // The label and recessed unlit glass stay visible as physical hardware.
-    hw::plate(g,{953,108,216,170},false,0x300ad5u,9.0f,0.34f);
-    for(float xx : {965.0f,1157.0f})
-        for(float yy : {120.0f,265.0f}) hw::screw(g,xx,yy,0.85f);
-    font(g,12,true);g.setColour(hw::parchment);
-    text(g,"GAIN REDUCTION",969,125,185,17);
+void SkellyMasterAudioProcessorEditor::selectMonitorPage(int page) {
+    monitorPage=juce::jlimit(0,3,page);
+    processor.setMonitorPage(monitorPage);
+    for(int i=0;i<4;++i)pageButtons[static_cast<size_t>(i)].setToggleState(i==monitorPage,juce::dontSendNotification);
+    fiveBandButton.setVisible(monitorPage==1);
+    if(monitorPage==1 && monitorValid)computeMonitorSpectrum();
+    repaint();
+}
 
-    // Deep lens with a believable glass cover; light stays off at idle.
-    hw::glassWindow(g,{975,152,175,57},9.0f);
-    // Black gasket and chrome reflection are in front of the active pixels.
-    g.setColour(juce::Colours::black.withAlpha(0.64f));
-    g.drawRoundedRectangle(juce::Rectangle<float>(978,155,169,51),6.4f,1.7f);
-    g.setColour(juce::Colours::white.withAlpha(0.085f));
-    g.drawLine(982.0f,155.5f,1142.0f,155.5f,0.8f);
-
-    // The former GR light-pipe rectangle now houses the preset dropdown.
-    // Its label is engraved above the recessed glass, never faked as LEDs.
-    font(g,11,true);g.setColour(hw::parchment);
-    text(g,"PRESET",975,209,175,17,juce::Justification::centred);
-    // Balanced centreline engraving, not a left-anchored preset title.
-    g.setColour(hardwareAccent(skin).withAlpha(0.57f));
-    g.fillRoundedRectangle(1036.0f,226.0f,53.0f,0.9f,0.45f);
-    return;
+void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
+    const bool received=processor.consumeMonitorSnapshot(*monitorFrame);
+    if(received && monitorFrame->epoch==monitorSession) {
+        monitorValid=true;monitorIdleTicks=0;
+        monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
+        if(monitorPage==1)computeMonitorSpectrum();
+    } else {
+        if(monitorIdleTicks<12)++monitorIdleTicks;
+        if(monitorIdleTicks==12 && monitorValid)monitorValid=false;
+        else if(!received)return;
     }
-    if(!std::isfinite(displayedReduction) || displayedReduction<.1f) return;
-    font(g,27,true); g.setColour(hw::phosphor);
-    text(g,"-"+juce::String(displayedReduction,1)+" dB",985,157,155,32);
-    for(int i=0;i<12;++i) {
-        const float level=juce::jlimit(0.f,1.f,displayedReduction-static_cast<float>(i));
-        if(level>.02f) {
-            g.setColour(hardwareAccent(skin).withAlpha(.18f+.82f*level));
-            g.fillRoundedRectangle(986.f+i*12.6f,191.f,10.5f,7.f,1.5f);
+    const float sx=getWidth()/1200.f,sy=getHeight()/760.f;
+    repaint(juce::roundToInt(973*sx),juce::roundToInt(145*sy),
+            juce::roundToInt(179*sx)+2,juce::roundToInt(65*sy)+2);
+}
+
+void SkellyMasterAudioProcessorEditor::computeMonitorSpectrum() {
+    constexpr size_t n=skelly::MonitorCapture::frames;
+    const auto measure=[this](const std::array<float,n>& l,const std::array<float,n>& r,
+                             std::array<float,5>& destination) {
+        std::array<double,5> power{};
+        double norm=0.;
+        for(float w:monitorWindow)norm+=static_cast<double>(w)*w;
+        norm=1./(static_cast<double>(n)*norm);
+        for(const auto* channel:{&l,&r}) {
+            monitorFFTData.fill(0.f);
+            for(size_t i=0;i<n;++i)monitorFFTData[i]=(*channel)[i]*monitorWindow[i];
+            monitorFFT.performFrequencyOnlyForwardTransform(monitorFFTData.data(),true);
+            for(size_t i=1;i<n/2;++i) {
+                const double hz=monitorFrame->rate*i/n;
+                if(hz<20. || hz>20000.)continue;
+                const int band=hz<90.?0:hz<500.?1:hz<2600.?2:hz<9300.?3:4;
+                const double x=monitorFFTData[i];
+                power[static_cast<size_t>(band)]+=x*x*norm;
+            }
+        }
+        for(size_t i=0;i<5;++i)destination[i]=static_cast<float>(std::clamp((10.*std::log10(std::max(1.e-12,power[i]))+60.)/60.,0.,1.));
+    };
+    measure(monitorFrame->inL,monitorFrame->inR,inputSpectrum);
+    measure(monitorFrame->outL,monitorFrame->outR,outputSpectrum);
+}
+
+void SkellyMasterAudioProcessorEditor::drawMonitor(juce::Graphics& g, bool staticOnly) const {
+    if(staticOnly) {
+        hw::plate(g,{953,108,216,170},false,0x300ad5u,9.0f,0.34f);
+        for(float xx:{965.f,1157.f})for(float yy:{120.f,265.f})hw::screw(g,xx,yy,0.85f);
+        hw::glassWindow(g,{975,146,175,64},7.f);
+        font(g,11,true);g.setColour(hw::parchment);
+        text(g,"PRESET",975,209,175,17,juce::Justification::centred);
+        g.setColour(hardwareAccent(skin).withAlpha(.57f));
+        g.fillRoundedRectangle(1036.f,226.f,53.f,.9f,.45f);
+        return;
+    }
+    juce::Graphics::ScopedSaveState clip(g);
+    g.reduceClipRegion(980,149,165,57);
+    const auto glow=juce::Colour(0xffa6eab0);
+    const auto grid=juce::Colour(0xff4b8052);
+    const auto label=juce::Colour(0xffc0c9ab);
+    if(monitorPage==0) {
+        const float cx=1062.f,cy=177.f,rad=24.f;
+        g.setColour(grid.withAlpha(.55f));
+        g.drawEllipse(cx-rad,cy-rad,2*rad,2*rad,.75f);
+        g.drawLine(cx-rad,cy,cx+rad,cy,.6f);
+        g.drawLine(cx,cy-rad,cx,cy+rad,.6f);
+        g.drawLine(cx-rad*.707f,cy-rad*.707f,cx+rad*.707f,cy+rad*.707f,.5f);
+        g.drawLine(cx-rad*.707f,cy+rad*.707f,cx+rad*.707f,cy-rad*.707f,.5f);
+        if(monitorValid) {
+            juce::Path trace;
+            bool first=true;
+            for(size_t i=skelly::MonitorCapture::frames-512;i<skelly::MonitorCapture::frames;i+=2) {
+                const float l=monitorFrame->outL[i],r=monitorFrame->outR[i];
+                const float x=cx+rad*std::clamp((l-r)*.5f,-1.f,1.f);
+                const float y=cy-rad*std::clamp((l+r)*.5f,-1.f,1.f);
+                if(first){trace.startNewSubPath(x,y);first=false;}else trace.lineTo(x,y);
+            }
+            g.setColour(glow.withAlpha(.8f));g.strokePath(trace,juce::PathStrokeType(.8f));
+        }
+        font(g,10,true);g.setColour(label);
+        text(g,"M",986,152,38,14);
+        text(g,"S",1105,152,37,14);
+        text(g,monitorValid?juce::String(monitorCorrelation,2):"--",1092,187,51,15);
+    } else if(monitorPage==1) {
+        const char* bands[]={"SUB","LOW","MID","HI","AIR"};
+        for(size_t i=0;i<5;++i) {
+            const float x=985.f+static_cast<float>(i)*32.f;
+            g.setColour(grid.withAlpha(.30f));g.fillRoundedRectangle(x,152.f,28.f,28.f,2.f);
+            if(monitorValid) {
+                const float out=28.f*outputSpectrum[i],in=28.f*inputSpectrum[i];
+                g.setColour(glow.withAlpha(.88f));g.fillRoundedRectangle(x+13.f,180.f-out,10.f,out,1.f);
+                g.setColour(hw::gold.withAlpha(.85f));g.fillRoundedRectangle(x+3.f,180.f-in,8.f,in,1.f);
+            }
+            font(g,9,true);g.setColour(label);text(g,bands[i],static_cast<int>(x),180,28,10);
+        }
+    } else if(monitorPage==2) {
+        font(g,11,true);g.setColour(label);
+        text(g,"M LUFS",982,151,69,15,juce::Justification::centredLeft);
+        text(g,"S LUFS",1066,151,77,15,juce::Justification::centredLeft);
+        g.setColour(glow);font(g,15,true);
+        text(g,monitorValid?juce::String(processor.getMomentaryLufs(),1):"--",982,165,75,19);
+        text(g,monitorValid?juce::String(processor.getShortTermLufs(),1):"--",1066,165,77,19);
+        font(g,10,true);g.setColour(label);
+        text(g,"GR "+juce::String(displayedReduction,1)+" dB",983,187,80,15);
+        text(g,monitorValid?"COR "+juce::String(monitorCorrelation,2):"COR --",1065,187,78,15);
+    } else {
+        for(float y:{163.f,192.f}) {
+            g.setColour(grid.withAlpha(.4f));g.drawHorizontalLine(static_cast<int>(y),984.f,1140.f);
+        }
+        if(monitorValid)for(int channel=0;channel<2;++channel) {
+            const auto& samples=channel==0?monitorFrame->outL:monitorFrame->outR;
+            const float centre=channel==0?163.f:192.f;
+            g.setColour(channel==0?glow:hw::gold);
+            for(int col=0;col<153;++col) {
+                const size_t begin=skelly::MonitorCapture::frames-1224+static_cast<size_t>(col)*8;
+                const auto bounds=std::minmax_element(samples.begin()+begin,samples.begin()+begin+8);
+                const float top=centre-11.f*std::clamp(*bounds.second,-1.f,1.f);
+                const float bottom=centre-11.f*std::clamp(*bounds.first,-1.f,1.f);
+                g.drawVerticalLine(985+col,top,std::max(top+.6f,bottom));
+            }
         }
     }
-    // The GR numerals sit behind the same curved front glass as the readouts.
-    juce::ColourGradient lens(juce::Colours::white.withAlpha(0.13f),
-                              983.0f,155.0f,
-                              juce::Colours::white.withAlpha(0.0f),
-                              1138.0f,202.0f,false);
-    g.setGradientFill(lens);
-    g.fillRoundedRectangle(981.0f,156.0f,163.0f,43.0f,6.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.17f));
-    g.drawLine(989.0f,156.1f,1135.0f,156.1f,0.8f);
-    g.setColour(juce::Colours::black.withAlpha(0.37f));
-    g.drawLine(985.0f,201.8f,1140.0f,201.8f,1.1f);
-    // Gain reduction is displayed only in the upper electronic lens.
 }
 
 void SkellyMasterAudioProcessorEditor::paintStatic(juce::Graphics& g) {
@@ -1375,7 +1477,7 @@ void SkellyMasterAudioProcessorEditor::paintStatic(juce::Graphics& g) {
     // Cache all expensive meter hardware and inactive GR glass once.
     drawMeter(g,{275,112,325,159},0.f,0.f,"OUTPUT L / RMS",true);
     drawMeter(g,{612,112,325,159},0.f,0.f,"OUTPUT R / RMS",true);
-    drawReduction(g,true);
+    drawMonitor(g,true);
     // Clean uninterrupted rack edges: removable side handles intentionally
     // omitted at the user's request. Keep the two corner mounting screws.
     for(float x : {25.0f,1176.0f})
@@ -1412,7 +1514,7 @@ void SkellyMasterAudioProcessorEditor::paint(juce::Graphics& g) {
 
     drawMeter(g,{275,112,325,159},meterValues[0],peakHoldValues[0],"OUTPUT L / RMS");
     drawMeter(g,{612,112,325,159},meterValues[1],peakHoldValues[1],"OUTPUT R / RMS");
-    drawReduction(g);
+    drawMonitor(g);
 
     // Readout is separate from artwork and continuously uses actual DSP data.
     // -80 dB is a visual noise-floor marker rather than fabricated activity.
@@ -1451,9 +1553,10 @@ void SkellyMasterAudioProcessorEditor::resized() {
     }
     lookAndFeel.setMenuScale(sx);
     for(int i=0;i<3;++i) place(qualityButtons[static_cast<size_t>(i)],63+i*62,143,60,29);
-    place(bypass,887,12,125,32);
-    place(reset,1024,12,126,32);
-    place(fiveBandButton,887,47,263,30);
+    place(bypass,887,29,125,38);
+    place(reset,1024,29,126,38);
+    for(int i=0;i<4;++i)place(pageButtons[static_cast<size_t>(i)],975+i*44,121,43,23);
+    place(fiveBandButton,985,190,155,19);
     place(presetSelector,976,228,170,26);
     place(knobs[10],371,685,178,68);
     // Every compact button occupies the full available monitor row;
