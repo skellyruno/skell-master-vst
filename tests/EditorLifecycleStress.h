@@ -3,6 +3,7 @@
 // run on the UI message thread and under an external process timeout.
 // This test owns a real native peer, not a detached screenshot component.
 #include <JuceHeader.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -49,19 +50,27 @@ inline void stressHostedEditor(juce::AudioPluginInstance& plugin,double rate,int
     for(int i=0;i<cycles;++i) {
         auto* editor=plugin.createEditorIfNeeded();
         if(editor==nullptr)throw std::runtime_error("hosted editor creation failed");
+        // The DAW owns the parent HWND/X11 window, and it must outlive
+        // IPlugView::removed(). Destroying the host peer before deleting
+        // the VST3 view violates that contract (observed X11 BadWindow).
+        juce::Component parent;
+        parent.setSize(juce::jmax(64,editor->getWidth()),juce::jmax(64,editor->getHeight()));
         auto destroy=[&] {
             editor->setVisible(false);
-            editor->removeFromDesktop();
             plugin.editorBeingDeleted(editor);
-            delete editor;
+            delete editor; // detach/release VST3 view while parent peer lives
+            parent.setVisible(false);
+            parent.removeFromDesktop();
         };
         try {
-            editor->addToDesktop(juce::ComponentPeer::windowHasTitleBar|juce::ComponentPeer::windowHasCloseButton);
-            editor->setVisible(true);
+            parent.addToDesktop(juce::ComponentPeer::windowHasTitleBar|juce::ComponentPeer::windowHasCloseButton);
+            parent.setVisible(true);
+            editor->setTopLeftPosition(0,0);
+            parent.addAndMakeVisible(editor);
             if(editor->getPeer()==nullptr)throw std::runtime_error("native host peer missing");
             pump(120);
-            editor->setVisible(false);pump(30);
-            editor->setVisible(true);pump(60);
+            parent.setVisible(false);pump(30);
+            parent.setVisible(true);pump(60);
         } catch(...) {destroy();throw;}
         const auto before=blocks.load(std::memory_order_relaxed);
         const auto start=Clock::now();
