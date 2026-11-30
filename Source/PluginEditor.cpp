@@ -773,10 +773,13 @@ void SkellyMasterAudioProcessorEditor::syncHostedVisibility() {
     // deliberately retain their timer for deterministic detached captures.
     if(sawNativePeer && (!isShowing() || getPeer()==nullptr)) {
         suspendVisuals();
+        // Parent-only hide/show doesn't always notify child components.
+        // Poll only visibility while hidden; never run analysis or preset I/O.
+        startTimerHz(4);
         return;
     }
     if(monitorSession==0) monitorSession=processor.beginMonitoring();
-    if(!isTimerRunning())startTimerHz(30);
+    if(getTimerInterval()!=33)startTimerHz(30);
 }
 void SkellyMasterAudioProcessorEditor::visibilityChanged() { syncHostedVisibility(); }
 void SkellyMasterAudioProcessorEditor::parentHierarchyChanged() { syncHostedVisibility(); }
@@ -1011,7 +1014,11 @@ void SkellyMasterAudioProcessorEditor::refreshQualityDisplay() {
 void SkellyMasterAudioProcessorEditor::timerCallback() {
     if(closing)return;
     if(getPeer()!=nullptr)sawNativePeer=true;
-    if(sawNativePeer && (!isShowing() || getPeer()==nullptr)) { suspendVisuals(); return; }
+    if(sawNativePeer && (!isShowing() || getPeer()==nullptr)) {
+        if(monitorSession!=0)syncHostedVisibility();
+        return;
+    }
+    if(monitorSession==0)syncHostedVisibility();
     refreshQualityDisplay();
     if(fiveBandButton.getToggleState()!=processor.usesFiveBandEnhancement())
         fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
