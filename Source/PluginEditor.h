@@ -115,6 +115,9 @@ private:
     juce::dsp::FFT monitorFFT{12};
     std::array<float,skelly::MonitorCapture::frames*2> monitorFFTData{};
     std::array<float,skelly::MonitorCapture::frames> monitorWindow{};
+    std::array<int,skelly::MonitorCapture::frames/2> monitorBandByBin{};
+    double monitorSpectrumRate=0.,monitorSpectrumNorm=0.;
+    int lastQualityRequested=-1,lastQualityActive=-1;
     std::array<float,5> inputSpectrum{},outputSpectrum{};
     float monitorCorrelation=0.f;
     std::unique_ptr<juce::FileChooser> presetChooser;

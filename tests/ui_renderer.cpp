@@ -15,10 +15,15 @@ void setValue(SkellyMasterAudioProcessor& p, const char* id, float plainValue) {
         param->setValueNotifyingHost(param->convertTo0to1(plainValue));
 }
 void resetValues(SkellyMasterAudioProcessor& p) {
-    static constexpr std::array<const char*, 14> ids {{
+    static constexpr std::array<const char*, 15> ids {{
        "input", "drive", "glue", "dynamics", "lows", "highs",
-       "sauce", "transients", "output", "ceiling", "clipper", "bypass", "width", "spatialWidth"
+       "sauce", "transients", "output", "ceiling", "clipper", "bypass", "width", "spatialWidth", "deuceMatch"
     }};
+    // Preset/MAGIC state is separate from APVTS parameters. Do not let
+    // the preset scene leak its identity into the following capture.
+    p.setFactoryPresetId(0);
+    p.clearUserPresetIdentity();
+    p.setFiveBandEnhancementEnabled(false);
     for (const auto* id : ids)
         if (auto* param = p.parameters.getParameter(id))
             param->setValueNotifyingHost(param->getDefaultValue());

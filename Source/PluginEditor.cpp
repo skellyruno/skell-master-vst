@@ -721,8 +721,12 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
         button.onClick=[this,i]{ selectMonitorPage(i); };
         addAndMakeVisible(button);
     }
-    for(size_t i=0;i<monitorWindow.size();++i)
+    double windowPower=0.;
+    for(size_t i=0;i<monitorWindow.size();++i) {
         monitorWindow[i]=.5f-.5f*std::cos(2.f*pi*static_cast<float>(i)/static_cast<float>(monitorWindow.size()-1));
+        windowPower+=static_cast<double>(monitorWindow[i])*monitorWindow[i];
+    }
+    monitorSpectrumNorm=1./(static_cast<double>(monitorWindow.size())*windowPower);
     selectMonitorPage(processor.getMonitorPage());
     for (int i=0;i<presetSelector.getNumChildComponents();++i)
         if (auto* label=dynamic_cast<juce::Label*>(
@@ -999,6 +1003,8 @@ void SkellyMasterAudioProcessorEditor::clearMeterHolds() {
 void SkellyMasterAudioProcessorEditor::refreshQualityDisplay() {
     const int requested=processor.getRequestedOversampling();
     const int active=processor.getActiveOversampling();
+    if(requested==lastQualityRequested && active==lastQualityActive)return;
+    lastQualityRequested=requested;lastQualityActive=active;
     const bool pending=active!=0 && active!=requested;
     for(int i=0;i<3;++i) {
         const int factor=2<<i;
@@ -1282,7 +1288,11 @@ void SkellyMasterAudioProcessorEditor::selectMonitorPage(int page) {
     processor.setMonitorPage(monitorPage);
     for(int i=0;i<4;++i)pageButtons[static_cast<size_t>(i)].setToggleState(i==monitorPage,juce::dontSendNotification);
     fiveBandButton.setVisible(monitorPage==1);
-    if(monitorPage==1 && monitorValid)computeMonitorSpectrum();
+    if(monitorValid) {
+        if(monitorPage==1)computeMonitorSpectrum();
+        else if(monitorPage==0 || monitorPage==2)
+            monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
+    }
     repaint();
 }
 
@@ -1291,8 +1301,9 @@ void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
     const bool received=processor.consumeMonitorSnapshot(*monitorFrame);
     if(received && monitorFrame->epoch==monitorSession) {
         monitorValid=true;monitorIdleTicks=0;
-        monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
         if(monitorPage==1)computeMonitorSpectrum();
+        else if(monitorPage==0 || monitorPage==2)
+            monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
     } else {
         if(monitorIdleTicks<12)++monitorIdleTicks;
         if(monitorIdleTicks==12 && monitorValid)monitorValid=false;
@@ -1305,23 +1316,31 @@ void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
 
 void SkellyMasterAudioProcessorEditor::computeMonitorSpectrum() {
     using Samples=std::array<float,skelly::MonitorCapture::frames>;
+    constexpr size_t n=skelly::MonitorCapture::frames;
+    // Bin assignment depends only on host rate, never on the audio or page.
+    // Preserve the exact former band edges and FFT power normalization.
+    if(monitorSpectrumRate!=monitorFrame->rate) {
+        monitorSpectrumRate=monitorFrame->rate;
+        for(size_t i=0;i<n/2;++i) {
+            const double hz=monitorSpectrumRate*i/n;
+            monitorBandByBin[i]=hz<20. || hz>20000. ? -1 :
+                hz<90.?0:hz<500.?1:hz<2600.?2:hz<9300.?3:4;
+        }
+    }
     const auto measure=[this](const Samples& l,const Samples& r,
                              std::array<float,5>& destination) {
         constexpr size_t n=skelly::MonitorCapture::frames;
         std::array<double,5> power{};
-        double norm=0.;
-        for(float w:monitorWindow)norm+=static_cast<double>(w)*w;
-        norm=1./(static_cast<double>(n)*norm);
         for(const auto* channel:{&l,&r}) {
-            monitorFFTData.fill(0.f);
+            // The input half is completely overwritten below.
+            std::fill(monitorFFTData.begin()+n,monitorFFTData.end(),0.f);
             for(size_t i=0;i<n;++i)monitorFFTData[i]=(*channel)[i]*monitorWindow[i];
             monitorFFT.performFrequencyOnlyForwardTransform(monitorFFTData.data(),true);
             for(size_t i=1;i<n/2;++i) {
-                const double hz=monitorFrame->rate*i/n;
-                if(hz<20. || hz>20000.)continue;
-                const int band=hz<90.?0:hz<500.?1:hz<2600.?2:hz<9300.?3:4;
+                const int band=monitorBandByBin[i];
+                if(band<0)continue;
                 const double x=monitorFFTData[i];
-                power[static_cast<size_t>(band)]+=x*x*norm;
+                power[static_cast<size_t>(band)]+=x*x*monitorSpectrumNorm;
             }
         }
         for(size_t i=0;i<5;++i)destination[i]=static_cast<float>(std::clamp((10.*std::log10(std::max(1.e-12,power[i]))+60.)/60.,0.,1.));
