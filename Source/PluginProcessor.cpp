@@ -585,6 +585,18 @@ juce::String SkellyMasterAudioProcessor::getUserPresetName() const {
     const juce::ScopedLock lock(presetIdentityLock);
     return userPresetName;
 }
+bool SkellyMasterAudioProcessor::tryGetUserPresetStatus(juce::String& name,bool& modified) const {
+    juce::String baseline, currentName;
+    {
+        const juce::ScopedTryLock lock(presetIdentityLock);
+        if(!lock.isLocked()) return false;
+        currentName=userPresetName;
+        baseline=userPresetBaseline;
+    }
+    modified=currentName.isNotEmpty() && presetFingerprint()!=baseline;
+    name=currentName;
+    return true;
+}
 bool SkellyMasterAudioProcessor::isUserPresetModified() const {
     const juce::ScopedLock lock(presetIdentityLock);
     return userPresetName.isNotEmpty() && presetFingerprint()!=userPresetBaseline;

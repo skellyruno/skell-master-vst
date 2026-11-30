@@ -638,7 +638,7 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
             // does not represent an edited factory; the 30Hz timer handles
             // later custom neutral adjustments. Only existing *selected*
             // factories need immediate star feedback from this callback.
-            if(processor.getUserPresetName().isEmpty() && factory>=1 && factory<=6 &&
+            if(cachedPresetName.isEmpty() && factory>=1 && factory<=6 &&
                 std::abs(knobs[static_cast<size_t>(i)].getValue()-expected)>.01) {
                 auto& properties=presetSelector.getProperties();
                 if(!static_cast<bool>(properties.getWithDefault(
@@ -723,7 +723,6 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     }
     for(size_t i=0;i<monitorWindow.size();++i)
         monitorWindow[i]=.5f-.5f*std::cos(2.f*pi*static_cast<float>(i)/static_cast<float>(monitorWindow.size()-1));
-    monitorSession=processor.beginMonitoring();
     selectMonitorPage(processor.getMonitorPage());
     for (int i=0;i<presetSelector.getNumChildComponents();++i)
         if (auto* label=dynamic_cast<juce::Label*>(
@@ -753,17 +752,54 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     getConstrainer()->setFixedAspectRatio(static_cast<double>(designW) / designH);
     setSize(702, 445);
     refreshPresetDisplay();
-    startTimerHz(30);
+    editorReady=true;
+    syncHostedVisibility();
 }
 
-SkellyMasterAudioProcessorEditor::~SkellyMasterAudioProcessorEditor() {
+void SkellyMasterAudioProcessorEditor::suspendVisuals() {
     stopTimer();
-    processor.endMonitoring(monitorSession);
+    if(monitorSession!=0) {
+        processor.endMonitoring(monitorSession);
+        monitorSession=0;
+    }
+    monitorValid=false;
+    monitorIdleTicks=0;
+}
+
+void SkellyMasterAudioProcessorEditor::syncHostedVisibility() {
+    if(closing || !editorReady) return;
+    if(getPeer()!=nullptr) sawNativePeer=true;
+    // Offscreen test/Quick4 editors have never had a native peer. They
+    // deliberately retain their timer for deterministic detached captures.
+    if(sawNativePeer && (!isShowing() || getPeer()==nullptr)) {
+        suspendVisuals();
+        return;
+    }
+    if(monitorSession==0) monitorSession=processor.beginMonitoring();
+    if(!isTimerRunning())startTimerHz(30);
+}
+void SkellyMasterAudioProcessorEditor::visibilityChanged() { syncHostedVisibility(); }
+void SkellyMasterAudioProcessorEditor::parentHierarchyChanged() { syncHostedVisibility(); }
+
+SkellyMasterAudioProcessorEditor::~SkellyMasterAudioProcessorEditor() {
+    // Mark shutdown before cancelling anything: JUCE cancellation may
+    // synchronously deliver a callback while SafePointer still resolves.
+    closing=true;
+    editorReady=false;
+    suspendVisuals();
     presetSelector.openMenu={};
+    presetSelector.onChange={};
+    for(auto& knob:knobs) { knob.onValueChange={}; knob.onDragStart={}; knob.onDragEnd={}; }
+    skullHitTarget.onClick={};
+    bypass.onClick={};reset.onClick={};fiveBandButton.onClick={};
+    for(auto& button:qualityButtons) button.onClick={};
+    for(auto& button:monitorButtons) button.onClick={};
+    for(auto& button:pageButtons) button.onClick={};
     if(presetMenuOpen) {
         presetMenuOpen=false;
         juce::PopupMenu::dismissAllActiveMenus();
     }
+    presetChooserOpen=false;
     presetChooser.reset();
     for (auto& attachment : attachments) attachment.reset();
     bypassAttachment.reset();
@@ -895,6 +931,7 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
 }
 
 void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
+    if(closing)return;
     const int factory=processor.getFactoryPresetId();
     const bool hasFactory=factory>=1 && factory<=13;
     bool modified=processor.usesFiveBandEnhancement() || (factory!=0 && menuForFactory(factory)==0) || ((factory==5 || factory>=10) && !processor.usesReferenceCalibration());
@@ -918,8 +955,9 @@ void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
         modified=true;
     if(factory>=7 && !processor.usesRefinedControlCurves())
         modified=true;
-    const auto userName=processor.getUserPresetName();
-    if(userName.isNotEmpty()) modified=processor.isUserPresetModified();
+    processor.tryGetUserPresetStatus(cachedPresetName,cachedPresetModified);
+    const auto& userName=cachedPresetName;
+    if(userName.isNotEmpty()) modified=cachedPresetModified;
     juce::String factoryTitle=factory==0 ? defaultPresetName : "CUSTOM";
     for(int index=0;index<presetSelector.getNumItems();++index)
         if(presetSelector.getItemId(index)==factory) {
@@ -971,6 +1009,9 @@ void SkellyMasterAudioProcessorEditor::refreshQualityDisplay() {
     }
 }
 void SkellyMasterAudioProcessorEditor::timerCallback() {
+    if(closing)return;
+    if(getPeer()!=nullptr)sawNativePeer=true;
+    if(sawNativePeer && (!isShowing() || getPeer()==nullptr)) { suspendVisuals(); return; }
     refreshQualityDisplay();
     if(fiveBandButton.getToggleState()!=processor.usesFiveBandEnhancement())
         fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
@@ -1229,6 +1270,7 @@ void SkellyMasterAudioProcessorEditor::drawMeter(
 }
 
 void SkellyMasterAudioProcessorEditor::selectMonitorPage(int page) {
+    if(closing)return;
     monitorPage=juce::jlimit(0,3,page);
     processor.setMonitorPage(monitorPage);
     for(int i=0;i<4;++i)pageButtons[static_cast<size_t>(i)].setToggleState(i==monitorPage,juce::dontSendNotification);
@@ -1238,6 +1280,7 @@ void SkellyMasterAudioProcessorEditor::selectMonitorPage(int page) {
 }
 
 void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
+    if(closing || monitorSession==0)return;
     const bool received=processor.consumeMonitorSnapshot(*monitorFrame);
     if(received && monitorFrame->epoch==monitorSession) {
         monitorValid=true;monitorIdleTicks=0;
@@ -1570,7 +1613,7 @@ void SkellyMasterAudioProcessorEditor::resized() {
 }
 
 void SkellyMasterAudioProcessorEditor::showPresetChooser(bool save) {
-    if(presetChooserOpen) return;
+    if(closing || presetChooserOpen) return;
     auto directory=SkellyMasterAudioProcessor::userPresetDirectory();
     if(directory.createDirectory().failed()) {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Presets","Cannot create the user preset folder.");
@@ -1579,13 +1622,16 @@ void SkellyMasterAudioProcessorEditor::showPresetChooser(bool save) {
     // Host-supplied preset names are display strings, not trusted paths.
     const auto name=juce::File::createLegalFileName(processor.getUserPresetName()).trim().substring(0,128);
     const auto start=save ? directory.getChildFile((name.isNotEmpty() && name!="." && name!=".." ? name : juce::String("My Master"))+".skellmasterpreset") : directory;
-    presetChooser=std::make_unique<juce::FileChooser>(save?"Save Skell Master preset":"Load Skell Master preset",start,"*.skellmasterpreset");
+    // JUCE's Windows native chooser destructor pumps messages while joining
+    // a native-dialog thread. Use the asynchronous JUCE chooser instead:
+    // no OS dialog worker to wait for when a DAW destroys the editor.
+    presetChooser=std::make_unique<juce::FileChooser>(save?"Save Skell Master preset":"Load Skell Master preset",start,"*.skellmasterpreset",false);
     const auto safe=juce::Component::SafePointer<SkellyMasterAudioProcessorEditor>(this);
     const int flags=save ? juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting
                          : juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles;
     presetChooserOpen=true;
     presetChooser->launchAsync(flags,[safe,save](const juce::FileChooser& chooser) {
-        if(safe==nullptr) return;
+        if(safe==nullptr || safe->closing) return;
         safe->presetChooserOpen=false;
         if(chooser.getResult()==juce::File()) return;
         const auto file=chooser.getResult();
@@ -1609,7 +1655,7 @@ void SkellyMasterAudioProcessorEditor::loadPresetFile(const juce::File& file) {
     refreshPresetDisplay(); refreshQualityDisplay();
 }
 void SkellyMasterAudioProcessorEditor::showPresetMenu() {
-    if(presetMenuOpen) return;
+    if(closing || presetMenuOpen) return;
     if(presetChooserOpen) { presetSelector.hidePopup(); return; }
     constexpr int saveId=1000, browseId=1001, firstUserId=2000;
     auto files=SkellyMasterAudioProcessor::userPresetDirectory().findChildFiles(
@@ -1641,7 +1687,7 @@ void SkellyMasterAudioProcessorEditor::showPresetMenu() {
                            .withMinimumWidth(juce::jmax(126,juce::roundToInt(getWidth()*190.f/1200.f)))
                            .withStandardItemHeight(juce::jmax(17,juce::roundToInt(getWidth()*23.f/1200.f))),
         [safe,files,count,saveId,browseId,firstUserId](int id) {
-            if(safe==nullptr) return;
+            if(safe==nullptr || safe->closing) return;
             safe->presetMenuOpen=false;
             safe->presetSelector.hidePopup();
             if(menuForFactory(id)!=0) {

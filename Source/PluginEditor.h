@@ -14,6 +14,8 @@ public:
     ~SkellyMasterAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override;
+    void parentHierarchyChanged() override;
     skellcore::ui::SkullSkin selectedSkin() const noexcept { return skin; }
 
 private:
@@ -42,6 +44,8 @@ private:
     } lookAndFeel;
 
     void timerCallback() override;
+    void syncHostedVisibility();
+    void suspendVisuals();
     void paintStatic(juce::Graphics&);
     void drawMeter(juce::Graphics&, juce::Rectangle<float>, float, float,
                    const juce::String&, bool staticOnly=false) const;
@@ -99,6 +103,9 @@ private:
     };
     PresetSelector presetSelector;
     bool presetMenuOpen=false, presetChooserOpen=false;
+    bool closing=false, editorReady=false, sawNativePeer=false;
+    juce::String cachedPresetName;
+    bool cachedPresetModified=false;
     juce::TextButton fiveBandButton {"MAGIC OFF"};
     std::array<juce::TextButton,4> pageButtons {juce::TextButton("ST"),juce::TextButton("MAG"),juce::TextButton("INFO"),juce::TextButton("WAVE")};
     std::uint32_t monitorSession=0;

@@ -131,6 +131,8 @@ public:
     juce::Result loadUserPreset(const juce::File& file);
     juce::String getUserPresetName() const;
     bool isUserPresetModified() const;
+    // Timer must never wait on a host-state/preset operation.
+    bool tryGetUserPresetStatus(juce::String& name,bool& modified) const;
     void clearUserPresetIdentity();
 
 private:

@@ -17,6 +17,9 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <thread>
+#include <atomic>
+#include "EditorLifecycleStress.h"
 
 static void require(bool condition, const char* why) {
     if (!condition) throw std::runtime_error(why);
@@ -500,14 +503,17 @@ int main(int argc, char** argv) {
         // and are never sent to CI; CI separately smoke-tests file I/O with a
         // generated synthetic WAV fixture.
         const bool rateMode=argc>=3 && std::string(argv[1])=="--rate";
+        const bool lifecycleMode=argc>=2 && std::string(argv[1])=="--editor-lifecycle";
         const juce::File bundle=locateVST3(
+            lifecycleMode ? (argc>=3 ? juce::String::fromUTF8(argv[2]) : juce::String()) :
             (!rateMode && argc>=2) ? juce::String::fromUTF8(argv[1]) : juce::String());
         require(bundle.exists(),"VST3 path does not exist");
         juce::AudioPluginFormatManager formats;
         // JUCE 8.0.9+ removed AudioPluginFormatManager::addDefaultFormats().
         // Register the actual headless VST3 host implementation explicitly:
         // this executable renders audio and intentionally never creates a UI.
-        juce::addHeadlessDefaultFormatsToManager(formats);
+        if(lifecycleMode) juce::addDefaultFormatsToManager(formats);
+        else juce::addHeadlessDefaultFormatsToManager(formats);
         juce::AudioPluginFormat* vst3=nullptr;
         for(int i=0;i<formats.getNumFormats();++i) {
             auto* format=formats.getFormat(i);
@@ -523,7 +529,7 @@ int main(int argc, char** argv) {
         juce::AudioFormatManager audioFormats;
         audioFormats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader;
-        const bool externalWav=!rateMode && argc>=3;
+        const bool externalWav=!lifecycleMode && !rateMode && argc>=3;
         if(externalWav) {
             const juce::File input(juce::String::fromUTF8(argv[2]));
             require(input.existsAsFile(),"User WAV input not found");
@@ -559,6 +565,15 @@ int main(int argc, char** argv) {
         }
         plugin->setPlayConfigDetails(2,2,sampleRate,blockSize);
         plugin->prepareToPlay(sampleRate,blockSize);
+        if(lifecycleMode) {
+            // Exercise a genuinely processed preset rather than default dry.
+            setParameterByName(*plugin,"Input",5.f);
+            setParameterByName(*plugin,"Glue",20.f);
+            skelly::qa::stressHostedEditor(*plugin,sampleRate,blockSize,40);
+            plugin->releaseResources();
+            plugin.reset();
+            return EXIT_SUCCESS;
+        }
         require(plugin->getLatencySamples()>=32,"VST3 latency omitted the 32-sample true-peak lookahead");
         const int defaultLatency=plugin->getLatencySamples();
         int requestedFactor=4;

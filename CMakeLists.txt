@@ -155,6 +155,9 @@ target_link_libraries(SkellyVST3HostAudioTests PRIVATE SkellCore::DSP)
         juce::juce_audio_formats juce::juce_dsp)
     juce_generate_juce_header(SkellyVST3HostAudioTests)
     add_test(NAME SkellyVST3HostAudioTests COMMAND SkellyVST3HostAudioTests)
+    target_compile_definitions(SkellyVST3HostAudioTests PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+    add_test(NAME SkellyVST3EditorLifecycle COMMAND SkellyVST3HostAudioTests --editor-lifecycle)
+    set_tests_properties(SkellyVST3EditorLifecycle PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
     add_test(NAME SkellyVST3HostAudio48k COMMAND SkellyVST3HostAudioTests --rate 48000)
     add_test(NAME SkellyVST3HostAudio96k COMMAND SkellyVST3HostAudioTests --rate 96000)
     foreach(os 2 8)
@@ -185,6 +188,9 @@ target_link_libraries(SkellyVST3HostAudioTestsLinux PRIVATE SkellCore::DSP)
         juce::juce_audio_utils juce::juce_audio_processors
         juce::juce_audio_formats juce::juce_dsp)
     juce_generate_juce_header(SkellyVST3HostAudioTestsLinux)
+    target_compile_definitions(SkellyVST3HostAudioTestsLinux PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+    # Native Linux lifecycle mode requires a real DISPLAY/window manager;
+    # invoke explicitly via the same --editor-lifecycle flag under Xvfb.
     add_test(NAME SkellyVST3HostAudioTestsLinux
         COMMAND SkellyVST3HostAudioTestsLinux)
     add_test(NAME SkellyVST3HostAudio48kLinux
