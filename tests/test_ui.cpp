@@ -541,9 +541,12 @@ int main() {
         clear->onClick();
         check(std::abs(processor.parameters.getRawParameterValue("drive")->load()-beforeDrive)<.001f,
               "passive output monitoring modified audio");
-        check(preset->getNumItems()==9
-              && preset->getItemId(0)==1 && preset->getItemId(4)==5,
-              "preset menu must preserve original identities and add four new ones");
+        check(preset->getNumItems()==6,"only six current factory presets are selectable");
+        const int visibleIds[]={1,11,12,13,5,10};
+        for(int i=0;i<6;++i) {
+            check(preset->getItemId(i)==visibleIds[i],"current factory order/identity");
+            check(!preset->getItemText(i).containsIgnoreCase("legacy"),"no legacy entries");
+        }
         check(preset->getSelectedId()==0 && preset->getText().isEmpty()
               && !static_cast<bool>(preset->getProperties().getWithDefault(
                   "skellMasterPresetModified",false)),
@@ -554,18 +557,18 @@ int main() {
         check(processor.usesRefinedControlCurves(),
               "fresh v8 instances must use the refined compressor controls");
         // Reproduce a timer tick before ComboBox's asynchronous notification.
-        preset->setSelectedId(2,juce::sendNotificationAsync);
+        preset->setSelectedId(11,juce::sendNotificationAsync);
         juce::Thread::sleep(50);
         juce::Timer::callPendingTimersSynchronously();
-        check(preset->getSelectedId()==2,
+        check(preset->getSelectedId()==11,
               "timer must preserve a pending user preset selection");
         preset->onChange();
-        check(processor.getFactoryPresetId()==2,
+        check(processor.getFactoryPresetId()==11,
               "asynchronous preset selection must reach the processor");
-        preset->setSelectedId(2,juce::sendNotificationSync);
-        check(std::abs(processor.parameters.getRawParameterValue("drive")->load()-15.0f)<.12f,
+        preset->setSelectedId(11,juce::sendNotificationSync);
+        check(std::abs(processor.parameters.getRawParameterValue("drive")->load()-14.0f)<.12f,
               "WARM factory preset must apply its real DSP drive setting");
-        preset->setSelectedId(3,juce::sendNotificationSync);
+        preset->setSelectedId(12,juce::sendNotificationSync);
         check(std::abs(processor.parameters.getRawParameterValue("transients")->load()-22.0f)<.12f,
               "PUNCH factory preset must apply its real DSP transient setting");
         preset->setSelectedId(1,juce::sendNotificationSync);
@@ -588,7 +591,7 @@ int main() {
             "input","drive","glue","dynamics","lows","highs",
             "sauce","transients","output","ceiling","clipper"
         };
-        for(int oldId=1;oldId<=5;++oldId) {
+        for(int oldId:{1,5}) {
             preset->setSelectedId(oldId,juce::sendNotificationSync);
             check(processor.getFactoryPresetId()==oldId &&
                   preset->getSelectedId()==oldId,
@@ -836,7 +839,7 @@ int main() {
                     if(combo->getComponentID()=="skell-master-preset") v6Menu=combo;
             check(v6Menu!=nullptr,"v6 mode switching menu must be accessible");
             if(v6Menu) {
-                check(v6Menu->getNumItems()==9
+                check(v6Menu->getNumItems()==6
                       && oldV6.usesReferenceClip() && !oldV6.usesChainOrderedClip(),
                       "opening the simplified menu must retain v6 clip topology");
             }

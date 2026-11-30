@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
                 for (int child=0;child<editor.getNumChildComponents();++child)
                     if (auto* combo=dynamic_cast<juce::ComboBox*>(editor.getChildComponent(child)))
                         if(combo->getComponentID()=="skell-master-preset") {
-                            combo->setSelectedId(2,juce::sendNotificationSync);
+                            combo->setSelectedId(11,juce::sendNotificationSync);
                             synchronizeControls(editor,processor);
                         }
         };

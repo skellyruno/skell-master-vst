@@ -108,7 +108,7 @@ constexpr float factoryValues[13][11] = {
 };
 // Retired factory identities remain loadable through saved host state.
 constexpr int menuForFactory(int factory) noexcept {
-    return (factory>=1 && factory<=5) || (factory>=10 && factory<=13) ? factory : 0;
+    return factory==1 || factory==5 || (factory>=10 && factory<=13) ? factory : 0;
 }
 constexpr const char* subtitles[8] = {
     "GAIN STAGE", "HARMONIC DRIVE", "BUS COMPRESSION", "STEREO FIELD",
@@ -671,14 +671,11 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     presetSelector.setEditableText(false);
     presetSelector.setWantsKeyboardFocus(true);
     presetSelector.addItem(defaultPresetName,1);
-    presetSelector.addItem("WARM MASTER (LEGACY)",2);
-    presetSelector.addItem("PUNCH MASTER (LEGACY)",3);
-    presetSelector.addItem("LOUD MASTER (LEGACY)",4);
-    presetSelector.addItem("SKELL MASTER",5);
-    presetSelector.addItem("SKELL MASTER NO CLIP",10);
     presetSelector.addItem("WARM MASTER",11);
     presetSelector.addItem("PUNCH MASTER",12);
     presetSelector.addItem("LOUD MASTER",13);
+    presetSelector.addItem("SKELL MASTER",5);
+    presetSelector.addItem("SKELL MASTER NO CLIP",10);
     displayedFactory=processor.getFactoryPresetId();
     presetSelector.setSelectedId(menuForFactory(processor.getFactoryPresetId()),
                                  juce::dontSendNotification);
@@ -880,7 +877,7 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
 void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
     const int factory=processor.getFactoryPresetId();
     const bool hasFactory=factory>=1 && factory<=13;
-    bool modified=processor.usesFiveBandEnhancement() || (factory>=6 && factory<=9) || ((factory==5 || factory>=10) && !processor.usesReferenceCalibration());
+    bool modified=processor.usesFiveBandEnhancement() || (factory!=0 && menuForFactory(factory)==0) || ((factory==5 || factory>=10) && !processor.usesReferenceCalibration());
     for(int i=0;i<knobCount;++i) {
         const auto* raw=processor.parameters.getRawParameterValue(ids[i]);
         const float expected=hasFactory ? factoryValues[factory-1][i] : 0.0f;
@@ -903,7 +900,13 @@ void SkellyMasterAudioProcessorEditor::refreshPresetDisplay() {
         modified=true;
     const auto userName=processor.getUserPresetName();
     if(userName.isNotEmpty()) modified=processor.isUserPresetModified();
-    const auto title=userName.isNotEmpty() ? userName : menuForFactory(factory)!=0 ? presetSelector.getItemText(factory<=5?factory-1:factory-5) : juce::String(factory>=6 ? "CUSTOM" : defaultPresetName);
+    juce::String factoryTitle=factory==0 ? defaultPresetName : "CUSTOM";
+    for(int index=0;index<presetSelector.getNumItems();++index)
+        if(presetSelector.getItemId(index)==factory) {
+            factoryTitle=presetSelector.getItemText(index);
+            break;
+        }
+    const auto title=userName.isNotEmpty() ? userName : factoryTitle;
     auto& properties=presetSelector.getProperties();
     const bool titleChanged=properties.getWithDefault("skellMasterPresetTitle",{}).toString()!=title;
     if(titleChanged) properties.set("skellMasterPresetTitle",title);
@@ -1510,15 +1513,12 @@ void SkellyMasterAudioProcessorEditor::showPresetMenu() {
     files.sort();
     const int count=juce::jmin(256,files.size());
     const auto userName=processor.getUserPresetName();
-    juce::PopupMenu menu, load, legacy;
-    const auto addFactory=[&](juce::PopupMenu& target,int id){
-        for(int index=0;index<presetSelector.getNumItems();++index)
-            if(presetSelector.getItemId(index)==id)
-                target.addItem(id,presetSelector.getItemText(index),true,userName.isEmpty() && processor.getFactoryPresetId()==id);
-    };
-    for(int id:{1,11,12,13,5,10}) addFactory(menu,id);
-    for(int id:{2,3,4}) addFactory(legacy,id);
-    menu.addSubMenu("Legacy Presets",legacy);
+    juce::PopupMenu menu, load;
+    for(int index=0;index<presetSelector.getNumItems();++index) {
+        const int id=presetSelector.getItemId(index);
+        menu.addItem(id,presetSelector.getItemText(index),true,
+                     userName.isEmpty() && processor.getFactoryPresetId()==id);
+    }
     menu.addSeparator();
     menu.addItem(saveId,"Save Preset...");
     load.addItem(browseId,"Browse for Preset...");
@@ -1540,7 +1540,7 @@ void SkellyMasterAudioProcessorEditor::showPresetMenu() {
             if(safe==nullptr) return;
             safe->presetMenuOpen=false;
             safe->presetSelector.hidePopup();
-            if((id>=1 && id<=5) || (id>=10 && id<=13)) {
+            if(menuForFactory(id)!=0) {
                 // Selecting even the current factory explicitly restores it.
                 safe->applyFactoryPreset(id);
                 safe->presetSelector.setSelectedId(id,juce::dontSendNotification);
