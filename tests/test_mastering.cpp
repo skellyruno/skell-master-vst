@@ -70,14 +70,14 @@ int main() {
         auto snapshot=std::make_unique<Capture::Snapshot>();
         std::array<float,Capture::frames> l{},r{};
         for(size_t i=0;i<l.size();++i){l[i]=static_cast<float>(i)*.0001f;r[i]=-l[i];}
-        capture->push(l.data(),r.data(),l.data(),r.data(),257,44100.,1);
+        capture->push(l.data(),r.data(),257,44100.,1);
         require(!capture->consume(*snapshot),"monitor partial frame not published");
-        capture->push(l.data()+257,r.data()+257,l.data()+257,r.data()+257,Capture::frames-257,44100.,1);
-        capture->push(r.data(),l.data(),r.data(),l.data(),Capture::frames,44100.,1);
+        capture->push(l.data()+257,r.data()+257,Capture::frames-257,44100.,1);
+        capture->push(r.data(),l.data(),Capture::frames,44100.,1);
         require(capture->consume(*snapshot)&&snapshot->outL==l&&snapshot->outR==r,"monitor does not overwrite unread frame");
         require(Capture::correlation(*snapshot)==-1.,"monitor anti phase");
-        capture->push(l.data(),l.data(),l.data(),l.data(),10,44100.,1);
-        capture->push(r.data(),r.data(),r.data(),r.data(),Capture::frames,96000.,2);
+        capture->push(l.data(),l.data(),10,44100.,1);
+        capture->push(r.data(),r.data(),Capture::frames,96000.,2);
         require(capture->consume(*snapshot)&&snapshot->epoch==2&&snapshot->outL==r&&Capture::correlation(*snapshot)==1.,"monitor epoch/rate and mono");
         std::cout<<"PASS: observational monitor snapshot and correlation\n";
     }
@@ -505,6 +505,24 @@ int main() {
         }
     }
     std::cout<<"PASS: dimensional width nine rates, center and bass protection\n";
+    for(double sr:{44100.,96000.,192000.,768000.})
+        for(double hz:{60.,500.,1000.,4000.}) {
+            double previous=-100.;
+            for(double amount:{.25,.5,1.}) {
+                DimensionalWidth width; width.prepare(sr);
+                double in=0.,out=0.;
+                for(int i=0;i<int(sr*.25);++i) {
+                    const double mid=.25*std::sin(2*detail::pi*hz*i/sr),side=.05*std::cos(2*detail::pi*hz*i/sr);
+                    double l=mid+side,r=mid-side; width.process(l,r,amount,true);
+                    require(std::isfinite(l)&&std::isfinite(r)&&std::abs(.5*(l+r)-mid)<1.e-12,"natural width center");
+                    if(i>sr*.15){in+=side*side;out+=.25*(l-r)*(l-r);}
+                }
+                const double db=10.*std::log10(out/in);
+                require(hz==60. ? std::abs(db)<.7 : db>previous && db<8.,"natural width monotonic mid/high, protected bass");
+                previous=db;
+            }
+        }
+    std::cout<<"PASS: natural width response and center protection\n";
 
     // Optional shared five-band engine preserves factory ranges even
     // when explicitly enabled, while high controls exercise real DSP.

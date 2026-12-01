@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace {
-constexpr int expectedControls = 24; // 11 knobs, 12 buttons and 1 preset dropdown (+ MAGIC on analyzer)
+constexpr int expectedControls = 22; // 11 knobs, 10 buttons and 1 preset dropdown
 void setValue(SkellyMasterAudioProcessor& p, const char* id, float plainValue) {
     if (auto* param = p.parameters.getParameter(id))
         param->setValueNotifyingHost(param->convertTo0to1(plainValue));
@@ -76,10 +76,7 @@ juce::StringArray inspect(SkellyMasterAudioProcessorEditor& editor) {
                 issues.add("Interactive controls overlap");
         rectangles.push_back(bounds);
     }
-    int expected=expectedControls;
-    for(int i=0;i<editor.getNumChildComponents();++i)
-        if(auto* child=editor.getChildComponent(i);child->getComponentID()=="skell-monitor-magic-toggle" && child->isVisible())++expected;
-    if (count != expected)
+    if (count != expectedControls)
         issues.add("Unexpected monitor/control count " + juce::String(count));
     return issues;
 }
@@ -183,10 +180,11 @@ int main(int argc, char** argv) {
                             combo->setSelectedId(11,juce::sendNotificationSync);
                             synchronizeControls(editor,processor);
                         }
-            const int page=scene.mode==8?1:scene.mode==4?2:scene.mode==5?3:0;
+            const int page=scene.mode==4?0:scene.mode==5?3:2;
             for(int child=0;child<editor.getNumChildComponents();++child)
                 if(auto* button=dynamic_cast<juce::TextButton*>(editor.getChildComponent(child)))
-                    if(button->getComponentID()=="skell-monitor-page-"+juce::String(page))button->onClick();
+                    if(button->getComponentID()=="skell-monitor-view")
+                        for(int step=0;step<3 && processor.getMonitorPage()!=page;++step)button->onClick();
             if(scene.mode!=0) {
                 juce::AudioBuffer<float> audio(2,512);juce::MidiBuffer midi;
                 for(int block=0;block<24;++block) {

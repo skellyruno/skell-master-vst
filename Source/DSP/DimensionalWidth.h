@@ -17,7 +17,7 @@ public:
         reset();
     }
     void reset() noexcept { low1=low2=highLow=phaseState=mp=sp=fast=slow=0.; }
-    void process(double& l,double& r,double amount) noexcept {
+    void process(double& l,double& r,double amount,bool natural=false) noexcept {
         if(!std::isfinite(amount)||amount<=1.e-8) return;
         const double m=.5*(l+r),s=.5*(l-r);
         follow(mp,m*m,energy);follow(sp,s*s,energy);
@@ -31,7 +31,10 @@ public:
         const double guard=std::clamp((mp-sp)/(mp+sp+1.e-16)/.8,0.,1.);
         const double transient=1.-.18*std::clamp((fast-slow)/(slow+1.e-8),0.,2.);
         const double x=std::clamp(amount,0.,1.);
-        const double delta=x*(.7+.3*x)*guard*transient*(1.40*detail+.40*(detail-highLow)+.23*phase);
+        // V26 uses direct side residual without an added phase-rotated branch.
+        const double naturalGuard=std::clamp((mp-sp)/(.45*mp+sp+1.e-16),0.,1.);
+        const double delta=natural ? x*naturalGuard*transient*(1.10*detail+.15*(detail-highLow))
+            : x*(.7+.3*x)*guard*transient*(1.40*detail+.40*(detail-highLow)+.23*phase);
         l+=delta;r-=delta;
     }
 private:

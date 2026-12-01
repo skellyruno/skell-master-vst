@@ -407,12 +407,14 @@ int main() {
         juce::TextButton* bypass=nullptr;
         juce::TextButton* reset=nullptr;
         juce::TextButton* fiveBand=nullptr;
-        std::array<juce::TextButton*,4> monitorPages{};
+        juce::TextButton* view=nullptr;
+        juce::Slider* widthKnob=nullptr;
         for (int i=0;i<editor.getNumChildComponents();++i) {
             auto* component=editor.getChildComponent(i);
             if (auto* slider=dynamic_cast<juce::Slider*>(component)) {
                 if (slider->getTooltip().startsWith("INPUT -")) input=slider;
                 if (slider->getComponentID()=="utility-clipper") clipper=slider;
+                if (slider->getTooltip().startsWith("WIDTH:")) widthKnob=slider;
             }
             if (auto* combo=dynamic_cast<juce::ComboBox*>(component))
                 if(combo->getComponentID()=="skell-master-preset") preset=combo;
@@ -420,16 +422,14 @@ int main() {
                 if (button->getButtonText()=="BYPASS") bypass=button;
                 if (button->getButtonText()=="RESET") reset=button;
                 if (button->getComponentID()=="skell-monitor-magic-toggle") fiveBand=button;
-                for(int page=0;page<4;++page)
-                    if(button->getComponentID()=="skell-monitor-page-"+juce::String(page))
-                        monitorPages[static_cast<size_t>(page)]=button;
+                if(button->getComponentID()=="skell-monitor-view")view=button;
                 check(button->getButtonText()!="SAVE" && button->getButtonText()!="LOAD","preset commands belong only in preset menu");
                 if (button->getButtonText()=="PEAK") peak=button;
                 if (button->getButtonText()=="TRUE") truePeak=button;
                 if (button->getButtonText()=="CLEAR") clear=button;
             }
         }
-        check(input && bypass && reset && clipper && peak && truePeak && clear && preset && fiveBand,
+        check(input && bypass && reset && clipper && peak && truePeak && clear && preset && fiveBand && view && widthKnob,
               "cannot locate actual hardware monitor controls");
         // A mouse click on ANY part of the visible preset bar must reach
         // the ComboBox (not its overlaid child text label). Repeat at
@@ -437,16 +437,21 @@ int main() {
         for(const int width : {620,702,1200}) {
             editor.setSize(width,juce::roundToInt(width*760.0/1200.0));
             const auto bounds=preset->getBounds();
-            check(!fiveBand->isVisible(),"MAGIC hidden outside analyzer");
             const bool previousMagic=processor.usesFiveBandEnhancement();
-            for(int page:{1,2,3,0}) {
-                auto* button=monitorPages[static_cast<size_t>(page)];
-                check(button!=nullptr && editor.getComponentAt(button->getBounds().getCentre())==button,"monitor page hit target");
-                button->onClick();
-                check(processor.getMonitorPage()==page && fiveBand->isVisible()==(page==1),"page selection controls MAGIC visibility");
-                check(processor.usesFiveBandEnhancement()==previousMagic,"page changes never change DSP");
-                if(page==1)check(editor.getComponentAt(fiveBand->getBounds().getCentre())==fiveBand,"analyzer MAGIC hit target");
-            }
+            check(view->isVisible() && fiveBand->isVisible(),"VIEW and MAGIC always visible");
+            check(view->getBounds().getRight()<fiveBand->getBounds().getX(),"VIEW before MAGIC");
+            for(auto* button:{view,fiveBand})
+                check(editor.getComponentAt(button->getBounds().getCentre())==button,"monitor button hit target");
+            const auto oldWidth=widthKnob->getValue(),oldInput=input->getValue();
+            widthKnob->setValue(oldWidth==35 ? 40 : 35,juce::sendNotificationSync);
+            check(processor.getMonitorPage()==0,"width edits show stereo");
+            input->setValue(oldInput==2 ? 3 : 2,juce::sendNotificationSync);
+            check(processor.getMonitorPage()==3,"other edits show waveform");
+            view->onClick();
+            check(processor.getMonitorPage()==2,"VIEW returns to INFO");
+            check(processor.usesFiveBandEnhancement()==previousMagic,"VIEW never changes DSP");
+            widthKnob->setValue(oldWidth,juce::sendNotificationSync);
+            input->setValue(oldInput,juce::sendNotificationSync);
             const int middleY=bounds.getCentreY();
             for(const int xx : {bounds.getX()+3,bounds.getCentreX(),
                                 bounds.getRight()-5})
@@ -958,10 +963,10 @@ int main() {
             skelly::StereoTruePeakMonitor outputTruePeak;
             outputTruePeak.reset();
             double maxOutputTruePeak=0.0;
-            for (int blockSize : {1, 32, 256, 511, 512}) {
+            for (int blockSize : {1, 32, 256, 511, 512, 20000}) {
                 juce::AudioBuffer<float> buffer(2, blockSize);
                 juce::MidiBuffer midi;
-                for (int block=0;block<30;++block) {
+                for (int block=0;block<(blockSize>16384 ? 2 : 30);++block) {
                     for (int i=0;i<blockSize;++i) {
                         const double phase=(block*blockSize+i)*2.0*
                             juce::MathConstants<double>::pi*330.0/sampleRate;

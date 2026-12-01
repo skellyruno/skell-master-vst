@@ -374,6 +374,7 @@ struct MasterParameters {
     double spatialWidth = 0.0; // V12: 0..1 creative stereo separation
     bool immersiveWidth = false; // V17 new-session wider midband
     bool dimensionalWidth = false; // V23 explicit new stereo law
+    bool naturalControls = false; // V26 new sessions only
     bool fiveBandEnhancement = false; // opt-in creative mode, never implicit
     bool enhancedSauce = false; // opt-in; old saved states remain exact
     bool analogSauce = false; // V13 parallel coloration above 20% only
@@ -974,6 +975,7 @@ public:
         }
         immersiveWidthMode=p.immersiveWidth;
         dimensionalWidthMode=p.dimensionalWidth;
+        naturalControlsMode=p.naturalControls;
         creativeBlend.setTarget(p.fiveBandEnhancement && !p.bypass ? 1.0 : 0.0);
         adaptiveCompressionMode=p.adaptiveCompression && !p.bypass;
         compressionMakeupMode=p.compressionMakeup && !p.bypass;
@@ -996,7 +998,10 @@ public:
             ? detail::refinedCompressorAmount(gluePosition,0.75) : gluePosition);
         dynamicsAmt.setTarget(p.refinedControlCurves
             ? detail::refinedCompressorAmount(dynamicsPosition,0.60) : dynamicsPosition);
-        lows.setTarget(safe(p.lowsDb, -6, 6));
+        const double lowDb=safe(p.lowsDb,-6,6);
+        // Preserve factory values <=+2 dB. Higher settings add bass thump.
+        const double extraBass=std::max(0.,lowDb-2.)/4.;
+        lows.setTarget(lowDb+(p.naturalControls ? 3.*extraBass*extraBass : 0.));
         highs.setTarget(safe(p.highsDb, -6, 6));
         sauceAmt.setTarget(safe(p.sauce, 0, 1));
         widthOffset.setTarget(std::isfinite(p.width) ? safe(p.width-1.0,-1.0,0.6) : 0.0);
@@ -1162,7 +1167,7 @@ public:
         // At zero, skip the new stage entirely and retain the bit-exact path.
         const double legacySpatial=dimensionalWidthMode ? spatialChange : spatialChange*(1.0-mode);
         if(channels==2 && legacySpatial>1.e-8) {
-            if(dimensionalWidthMode) dimensionalWidth.process(l,r,legacySpatial);
+            if(dimensionalWidthMode) dimensionalWidth.process(l,r,legacySpatial,naturalControlsMode);
             else if(immersiveWidthMode) immersiveWidth.process(l,r,legacySpatial);
             else spatialSeparation.process(l,r,legacySpatial);
             spatialWasActive=true;
@@ -1443,6 +1448,7 @@ private:
     ImmersiveWidth immersiveWidth;
     DimensionalWidth dimensionalWidth;
     bool dimensionalWidthMode=false;
+    bool naturalControlsMode=false;
     skellcore::experimental::FiveBandEnhancer creativeEnhancer;
     detail::Smoother creativeBlend;
     bool creativeWasActive=false;

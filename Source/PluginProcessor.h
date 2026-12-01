@@ -74,6 +74,8 @@ public:
 
     bool usesFiveBandEnhancement() const noexcept { return fiveBandEnhancementEnabled.load(std::memory_order_relaxed); }
     void setFiveBandEnhancementEnabled(bool v) noexcept { fiveBandEnhancementEnabled.store(v,std::memory_order_relaxed); }
+    bool usesNaturalControls() const noexcept { return naturalControlsEnabled.load(std::memory_order_relaxed); }
+    void setNaturalControlsEnabled(bool v) noexcept { naturalControlsEnabled.store(v,std::memory_order_relaxed); }
     bool usesDimensionalWidth() const noexcept { return dimensionalWidthEnabled.load(std::memory_order_relaxed); }
     void setDimensionalWidthEnabled(bool v) noexcept { dimensionalWidthEnabled.store(v,std::memory_order_relaxed); }
     bool usesImmersiveWidth() const noexcept { return immersiveWidthEnabled.load(std::memory_order_relaxed); }
@@ -155,7 +157,7 @@ private:
     std::unique_ptr<skelly::MonitorCapture> monitorCapture=std::make_unique<skelly::MonitorCapture>();
     std::atomic<std::uint32_t> monitorEpoch{0};
     std::uint32_t monitorSerial=0; // message thread only
-    std::atomic<int> monitorPage{0}; // UI only, persists across editor reopen
+    std::atomic<int> monitorPage{2}; // UI only, persists across editor reopen
     skelly::StereoTruePeakMonitor truePeakMonitor;
     // Opt-in five-plugin factory #6 only. Final host-rate EQ after L2.
     skelly::detail::ReferenceFinalEq referenceFinalEq;
@@ -178,6 +180,7 @@ private:
     std::atomic<bool> compressionMakeupEnabled { true };
     std::atomic<bool> immersiveWidthEnabled { true };
     std::atomic<bool> dimensionalWidthEnabled { true };
+    std::atomic<bool> naturalControlsEnabled { true };
     std::atomic<bool> fiveBandEnhancementEnabled { false };
     int referenceClipGuardHold = 0;
     int activeChannels = 2;

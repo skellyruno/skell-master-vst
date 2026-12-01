@@ -14,23 +14,21 @@ class MonitorCapture {
 public:
     static constexpr std::size_t frames=4096;
     struct Snapshot {
-        std::array<float,frames> inL{},inR{},outL{},outR{};
+        std::array<float,frames> outL{},outR{};
         double rate=48000.;
         std::uint32_t epoch=0;
     };
     void resetProducer() noexcept { used=0; }
-    void push(const float* il,const float* ir,const float* ol,const float* or_,
+    void push(const float* ol,const float* or_,
               std::size_t count,double rate,std::uint32_t epoch) noexcept {
         if(working.rate!=rate || working.epoch!=epoch) {
             used=0;working.rate=rate;working.epoch=epoch;
         }
         while(count) {
             const auto n=std::min(count,frames-used);
-            std::copy_n(il,n,working.inL.data()+used);
-            std::copy_n(ir,n,working.inR.data()+used);
             std::copy_n(ol,n,working.outL.data()+used);
             std::copy_n(or_,n,working.outR.data()+used);
-            used+=n;count-=n;il+=n;ir+=n;ol+=n;or_+=n;
+            used+=n;count-=n;ol+=n;or_+=n;
             if(used==frames) {
                 if(!ready.load(std::memory_order_acquire)) {
                     published=working;

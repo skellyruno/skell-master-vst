@@ -137,6 +137,21 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
         buffer.clear(c, 0, samples);
     if (channels < 1 || !oversampler || samples == 0) return;
 
+    // Handle a host exceeding its prepareToPlay block-size hint. The
+    // two-channel external view uses JUCE inline channel pointer storage.
+    const int capacity=defaultDry.getNumSamples();
+    if(capacity<=0)return;
+    if(samples>capacity) {
+        juce::MidiBuffer ignoredMidi;
+        for(int offset=0;offset<samples;) {
+            const int count=juce::jmin(capacity,samples-offset);
+            juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(),channels,offset,count);
+            processBlock(part,ignoredMidi);
+            offset+=count;
+        }
+        return;
+    }
+
     skelly::MasterParameters p;
     p.inputDb = parameters.getRawParameterValue("input")->load(std::memory_order_relaxed);
     p.drive = parameters.getRawParameterValue("drive")->load(std::memory_order_relaxed) * 0.01;
@@ -149,6 +164,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     p.spatialWidth = parameters.getRawParameterValue("spatialWidth")->load(std::memory_order_relaxed) * 0.01;
     p.immersiveWidth=usesImmersiveWidth();
     p.dimensionalWidth=usesDimensionalWidth();
+    p.naturalControls=usesNaturalControls();
     p.fiveBandEnhancement=usesFiveBandEnhancement();
     p.enhancedSauce = usesEnhancedSauce();
     p.analogSauce = usesAnalogSauce();
@@ -258,7 +274,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
             // Keep history through wet processing for automation back to DEFAULT.
             defaultDryDelay.pushSample(channel, inputSamples[i]);
             const float drySample = defaultDryDelay.popSample(channel);
-            if (useDefaultDry || captureEpoch!=0) drySamples[i] = drySample;
+            if (useDefaultDry) drySamples[i] = drySample;
         }
     }
 
@@ -332,9 +348,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
         loudnessMonitor.process(readL[i], readR[i]);
     }
     if(captureEpoch!=0)
-        monitorCapture->push(defaultDry.getReadPointer(0),
-            channels==2 ? defaultDry.getReadPointer(1) : defaultDry.getReadPointer(0),
-            readL,readR,static_cast<std::size_t>(samples),getSampleRate(),captureEpoch);
+        monitorCapture->push(readL,readR,static_cast<std::size_t>(samples),getSampleRate(),captureEpoch);
     else monitorCapture->resetProducer();
     // Post-output RMS, block energy with 300ms averaging. Readouts and
     // peak holds are independent; none of these values feeds audio.
@@ -364,9 +378,10 @@ juce::AudioProcessorEditor* SkellyMasterAudioProcessor::createEditor() {
 
 void SkellyMasterAudioProcessor::getStateInformation(juce::MemoryBlock& dest) {
     auto snapshot=parameters.copyState();
-    snapshot.setProperty("skellMasterStateVersion",19,nullptr);
+    snapshot.setProperty("skellMasterStateVersion",20,nullptr);
     snapshot.setProperty("skellMasterImmersiveWidth",usesImmersiveWidth()?1:0,nullptr);
     snapshot.setProperty("skellMasterDimensionalWidth",usesDimensionalWidth()?1:0,nullptr);
+    snapshot.setProperty("skellMasterNaturalControls",usesNaturalControls()?1:0,nullptr);
     snapshot.setProperty("skellMasterFiveBandEnhancement",usesFiveBandEnhancement()?1:0,nullptr);
     {
         const juce::ScopedLock lock(presetIdentityLock);
@@ -406,6 +421,8 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
         snapshot.setProperty("skellMasterOversampling",getRequestedOversampling(),nullptr);
         setFiveBandEnhancementEnabled(previousVersion>=18 && snapshot.getProperty("skellMasterFiveBandEnhancement",0).toString()=="1");
         snapshot.setProperty("skellMasterFiveBandEnhancement",usesFiveBandEnhancement()?1:0,nullptr);
+        setNaturalControlsEnabled(previousVersion>=20 && snapshot.getProperty("skellMasterNaturalControls",0).toString()=="1");
+        snapshot.setProperty("skellMasterNaturalControls",usesNaturalControls()?1:0,nullptr);
         setDimensionalWidthEnabled(previousVersion>=19 && snapshot.getProperty("skellMasterDimensionalWidth",0).toString()=="1");
         snapshot.setProperty("skellMasterDimensionalWidth",usesDimensionalWidth()?1:0,nullptr);
         setImmersiveWidthEnabled(previousVersion>=17 && snapshot.getProperty("skellMasterImmersiveWidth",0).toString()=="1");
@@ -552,7 +569,7 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
             spatialState.setProperty("value",0.0f,nullptr);
             snapshot.appendChild(spatialState,nullptr);
         }
-        snapshot.setProperty("skellMasterStateVersion",19,nullptr);
+        snapshot.setProperty("skellMasterStateVersion",20,nullptr);
         parameters.replaceState(snapshot);
         const juce::ScopedLock lock(presetIdentityLock);
         userPresetName=snapshot.getProperty("skellMasterUserPresetName",{}).toString().substring(0,128);
@@ -579,6 +596,7 @@ juce::String SkellyMasterAudioProcessor::presetFingerprint() const {
     // False adds nothing: existing V17 named-preset fingerprints stay clean.
     if(usesFiveBandEnhancement()) result << ";fiveband";
     if(usesDimensionalWidth()) result << ";dimensional";
+    if(usesNaturalControls()) result << ";natural";
     return result; // Oversampling is a separate project/quality preference.
 }
 juce::String SkellyMasterAudioProcessor::getUserPresetName() const {
@@ -636,7 +654,7 @@ juce::Result SkellyMasterAudioProcessor::loadUserPreset(const juce::File& file) 
     auto xml=getXmlFromBinary(bytes.getData(),static_cast<int>(bytes.getSize()));
     if(!xml || !xml->hasTagName(parameters.state.getType()) ||
        xml->getIntAttribute("skellMasterStateVersion",0)<16 ||
-       xml->getIntAttribute("skellMasterStateVersion",0)>19)
+       xml->getIntAttribute("skellMasterStateVersion",0)>20)
         return juce::Result::fail("Unsupported Skell Master preset.");
     const auto tree=juce::ValueTree::fromXml(*xml);
     // Check every known parameter before mutating the current processor.

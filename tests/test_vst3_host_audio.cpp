@@ -504,8 +504,9 @@ int main(int argc, char** argv) {
         // generated synthetic WAV fixture.
         const bool rateMode=argc>=3 && std::string(argv[1])=="--rate";
         const bool lifecycleMode=argc>=2 && std::string(argv[1])=="--editor-lifecycle";
+        const bool loopMode=argc>=2 && std::string(argv[1])=="--loop-stress";
         const juce::File bundle=locateVST3(
-            lifecycleMode ? (argc>=3 ? juce::String::fromUTF8(argv[2]) : juce::String()) :
+            (lifecycleMode || loopMode) ? (argc>=3 ? juce::String::fromUTF8(argv[2]) : juce::String()) :
             (!rateMode && argc>=2) ? juce::String::fromUTF8(argv[1]) : juce::String());
         require(bundle.exists(),"VST3 path does not exist");
         juce::AudioPluginFormatManager formats;
@@ -529,7 +530,7 @@ int main(int argc, char** argv) {
         juce::AudioFormatManager audioFormats;
         audioFormats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader;
-        const bool externalWav=!lifecycleMode && !rateMode && argc>=3;
+        const bool externalWav=!lifecycleMode && !loopMode && !rateMode && argc>=3;
         if(externalWav) {
             const juce::File input(juce::String::fromUTF8(argv[2]));
             require(input.existsAsFile(),"User WAV input not found");
@@ -572,6 +573,61 @@ int main(int argc, char** argv) {
             skelly::qa::stressHostedEditor(*plugin,sampleRate,blockSize,40);
             plugin->releaseResources();
             plugin.reset();
+            return EXIT_SUCCESS;
+        }
+        if(loopMode) {
+            // Sustain >2 minutes of repeated stereo programme without resets.
+            constexpr int n=128,loopFrames=44100*2,loops=65;
+            plugin->releaseResources();
+            setParameterByName(*plugin,"Input",5.f);
+            setParameterByName(*plugin,"Glue",20.f);
+            setParameterByName(*plugin,"Clip",35.f);
+            setBoolParameterByName(*plugin,"Deuce Match",true);
+            plugin->setPlayConfigDetails(2,2,44100.,n);
+            plugin->prepareToPlay(44100.,n);
+            const int latency=plugin->getLatencySamples();
+            juce::AudioBuffer<float> audio(2,n);
+            juce::MidiBuffer midi;
+            std::vector<float> sourceL(loopFrames),sourceR(loopFrames),previous(loopFrames);
+            for(int i=0;i<loopFrames;++i) {
+                const double t=double(i)/44100.,pi=3.141592653589793;
+                const double kick=.35*std::exp(-20.*std::fmod(t,.5))*std::sin(2*pi*55*t);
+                sourceL[i]=float(kick+.22*std::sin(2*pi*110*t)+.12*std::sin(2*pi*3100*t));
+                sourceR[i]=float(kick+.20*std::sin(2*pi*110*t)+.10*std::cos(2*pi*3100*t));
+            }
+            std::vector<double> elapsed;
+            elapsed.reserve((loopFrames*loops+n-1)/n);
+            unsigned misses=0;
+            double sum=0.,maxDelta=0.;
+            for(int offset=0;offset<loopFrames*loops;offset+=n) {
+                const int count=std::min(n,loopFrames*loops-offset);
+                audio.setSize(2,count,false,false,true);
+                for(int i=0;i<count;++i) {
+                    const int pos=(offset+i)%loopFrames;
+                    audio.setSample(0,i,sourceL[pos]);audio.setSample(1,i,sourceR[pos]);
+                }
+                const auto begin=std::chrono::steady_clock::now();
+                plugin->processBlock(audio,midi);
+                const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+                elapsed.push_back(ms);sum+=ms;
+                if(ms>1000.*count/44100.)++misses;
+                for(int i=0;i<count;++i) {
+                    const float l=audio.getSample(0,i),right=audio.getSample(1,i);
+                    require(std::isfinite(l)&&std::isfinite(right),"nonfinite sustained-loop output");
+                    require(std::abs(l)<=1.01f && std::abs(right)<=1.01f,"sustained-loop peak safety");
+                    const int pos=(offset+i)%loopFrames;
+                    if(offset+i>=10*loopFrames)maxDelta=std::max(maxDelta,double(std::abs(l-previous[pos])));
+                    previous[pos]=l;
+                }
+                require(plugin->getLatencySamples()==latency,"sustained loop changed latency");
+            }
+            std::sort(elapsed.begin(),elapsed.end());
+            require(maxDelta<.02,"settled repeated programme changed unexpectedly");
+            std::cout<<"LOOP_STRESS PASS seconds=130 blocks="<<elapsed.size()
+                     <<" max_delta="<<maxDelta<<" p99_ms="<<elapsed[elapsed.size()*99/100]
+                     <<" max_ms="<<elapsed.back()<<" deadline_misses="<<misses
+                     <<" cpu_percent_one_core="<<100.*sum/130000.<<std::endl;
+            plugin->releaseResources();
             return EXIT_SUCCESS;
         }
         require(plugin->getLatencySamples()>=32,"VST3 latency omitted the 32-sample true-peak lookahead");

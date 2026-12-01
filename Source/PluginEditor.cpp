@@ -614,7 +614,8 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
          s.setTooltip(i==9
             ? "TRUE-PEAK CEILING: 0 = -1.0 dBTP target; -3 = -3 dBTP, +3 = -0.1 dBTP. Deuce Match uses the 257-tap reconstruction guard with a 0.5/0.45/0.4 dB margin at 44.1/48/96 kHz and 32-sample lookahead; legacy factories retain sample-peak limiting. Drag, type, or double-click to reset."
             : i==2 ? "GLUE: factory range unchanged through 30%; stronger settings in new sessions use adaptive recovery and partial automatic makeup, capped at +3 dB combined with legacy Dynamics."
-            : i==3 ? "WIDTH: 0% unchanged; 100% full adaptive multiband stereo separation. Center, bass and anti-phase protection. Legacy Width automation remains separate."
+            : i==3 ? "WIDTH: natural side-only expansion, center and bass protection. Older projects retain the original curve."
+            : i==4 ? "LOWS: low shelf. New sessions add up to +3 dB extra thump above +2 dB. Older projects retain their original curve."
             : i==6 ? "SAUCE: factory tone unchanged through 20%; higher amounts add oversampled parallel even/odd harmonic color and dynamic headroom protection in new sessions. Older projects retain their original response."
             : i==10 ? "CLIP: 35% matches the supplied Soft Clip Pro 11% saturator/-1.2dB clip reference. Clipper sits BEFORE the limiter in new sessions. 4x standard oversampling (2x and 8x optional); stronger settings add saturation and a lower knee. Older states retain their original path."
             : juce::String(labels[i]) + " - " + sub +
@@ -629,6 +630,8 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
         // regular 30Hz timer remains the source of truth for host automation
         // and project restores. Never infer DSP state from UI on audio.
         s.onValueChange=[this,i] {
+            if(closing)return;
+            if(editorReady)showActivity(i==3 ? 0 : 3);
             refreshPresetDisplay();
             const int factory=processor.getFactoryPresetId();
             const float expected=panelValue(i,factory>=1 && factory<=13
@@ -706,28 +709,15 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
     fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
     fiveBandButton.onClick=[this]{
         processor.setFiveBandEnhancementEnabled(fiveBandButton.getToggleState());
-        fiveBandButton.setButtonText(fiveBandButton.getToggleState()?"MAGIC ON":"MAGIC OFF");
+        showActivity(3);
         refreshPresetDisplay();
     };
-    addChildComponent(fiveBandButton);
-    const char* pageTips[]={"Stereo Dimension: output mid/side vectorscope",
-        "Magic Analyzer: gold = latency-aligned input, green = output; five-band spectrum and enhancement switch",
-        "Master Intelligence: momentary/short-term LUFS, gain reduction and correlation",
-        "Signal Lens: live stereo waveform"};
-    for(int i=0;i<4;++i) {
-        auto& button=pageButtons[static_cast<size_t>(i)];
-        button.setComponentID("skell-monitor-page-"+juce::String(i));
-        button.setTooltip(pageTips[i]);
-        button.onClick=[this,i]{ selectMonitorPage(i); };
-        addAndMakeVisible(button);
-    }
-    double windowPower=0.;
-    for(size_t i=0;i<monitorWindow.size();++i) {
-        monitorWindow[i]=.5f-.5f*std::cos(2.f*pi*static_cast<float>(i)/static_cast<float>(monitorWindow.size()-1));
-        windowPower+=static_cast<double>(monitorWindow[i])*monitorWindow[i];
-    }
-    monitorSpectrumNorm=1./(static_cast<double>(monitorWindow.size())*windowPower);
-    selectMonitorPage(processor.getMonitorPage());
+    addAndMakeVisible(fiveBandButton);
+    viewButton.setComponentID("skell-monitor-view");
+    viewButton.setTooltip("VIEW: stereo while WIDTH changes, waveform while other knobs change, INFO at rest. Click to preview the next view.");
+    viewButton.onClick=[this]{ showActivity(monitorPage==2 ? 0 : monitorPage==0 ? 3 : 2); };
+    addAndMakeVisible(viewButton);
+    selectMonitorPage(2);
     for (int i=0;i<presetSelector.getNumChildComponents();++i)
         if (auto* label=dynamic_cast<juce::Label*>(
                 presetSelector.getChildComponent(i)))
@@ -801,7 +791,7 @@ SkellyMasterAudioProcessorEditor::~SkellyMasterAudioProcessorEditor() {
     bypass.onClick={};reset.onClick={};fiveBandButton.onClick={};
     for(auto& button:qualityButtons) button.onClick={};
     for(auto& button:monitorButtons) button.onClick={};
-    for(auto& button:pageButtons) button.onClick={};
+    viewButton.onClick={};
     if(presetMenuOpen) {
         presetMenuOpen=false;
         juce::PopupMenu::dismissAllActiveMenus();
@@ -857,6 +847,7 @@ void SkellyMasterAudioProcessorEditor::resetToDefaults() {
     processor.setCompressionMakeupEnabled(true);
     processor.setImmersiveWidthEnabled(true);
     processor.setDimensionalWidthEnabled(true);
+    processor.setNaturalControlsEnabled(true);
     processor.setFiveBandEnhancementEnabled(false);
     processor.clearUserPresetIdentity();
     presetSelector.setSelectedId(0,juce::dontSendNotification);
@@ -897,6 +888,7 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
     processor.setCompressionMakeupEnabled(true);
     processor.setImmersiveWidthEnabled(true);
     processor.setDimensionalWidthEnabled(true);
+    processor.setNaturalControlsEnabled(true);
     processor.setFiveBandEnhancementEnabled(false);
     processor.clearUserPresetIdentity();
     if(presetId>=6) {
@@ -1028,8 +1020,8 @@ void SkellyMasterAudioProcessorEditor::timerCallback() {
     refreshQualityDisplay();
     if(fiveBandButton.getToggleState()!=processor.usesFiveBandEnhancement())
         fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
-    const juce::String magicLabel=processor.usesFiveBandEnhancement()?"MAGIC ON":"MAGIC OFF";
-    if(fiveBandButton.getButtonText()!=magicLabel)fiveBandButton.setButtonText(magicLabel);
+    if(monitorPage!=2 && juce::Time::getMillisecondCounterHiRes()>=activityUntilMs)
+        selectMonitorPage(2);
     refreshMonitorSnapshot();
     // A host may restore state while the editor is already open. Keep the
     // non-automatable factory label synchronized without reapplying DSP values.
@@ -1284,16 +1276,21 @@ void SkellyMasterAudioProcessorEditor::drawMeter(
 
 void SkellyMasterAudioProcessorEditor::selectMonitorPage(int page) {
     if(closing)return;
-    monitorPage=juce::jlimit(0,3,page);
+    const int next=page==0 || page==3 ? page : 2;
+    if(monitorPage==next) { processor.setMonitorPage(next);return; }
+    monitorPage=next;
     processor.setMonitorPage(monitorPage);
-    for(int i=0;i<4;++i)pageButtons[static_cast<size_t>(i)].setToggleState(i==monitorPage,juce::dontSendNotification);
-    fiveBandButton.setVisible(monitorPage==1);
-    if(monitorValid) {
-        if(monitorPage==1)computeMonitorSpectrum();
-        else if(monitorPage==0 || monitorPage==2)
-            monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
-    }
-    repaint();
+    if(monitorValid && monitorPage!=3)
+        monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
+    const float sx=getWidth()/1200.f,sy=getHeight()/760.f;
+    repaint(juce::roundToInt(973*sx),juce::roundToInt(145*sy),
+            juce::roundToInt(179*sx)+2,juce::roundToInt(65*sy)+2);
+}
+
+void SkellyMasterAudioProcessorEditor::showActivity(int page) {
+    if(closing)return;
+    activityUntilMs=juce::Time::getMillisecondCounterHiRes()+1500.;
+    selectMonitorPage(page);
 }
 
 void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
@@ -1301,8 +1298,7 @@ void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
     const bool received=processor.consumeMonitorSnapshot(*monitorFrame);
     if(received && monitorFrame->epoch==monitorSession) {
         monitorValid=true;monitorIdleTicks=0;
-        if(monitorPage==1)computeMonitorSpectrum();
-        else if(monitorPage==0 || monitorPage==2)
+        if(monitorPage==0 || monitorPage==2)
             monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
     } else {
         if(monitorIdleTicks<12)++monitorIdleTicks;
@@ -1312,41 +1308,6 @@ void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
     const float sx=getWidth()/1200.f,sy=getHeight()/760.f;
     repaint(juce::roundToInt(973*sx),juce::roundToInt(145*sy),
             juce::roundToInt(179*sx)+2,juce::roundToInt(65*sy)+2);
-}
-
-void SkellyMasterAudioProcessorEditor::computeMonitorSpectrum() {
-    using Samples=std::array<float,skelly::MonitorCapture::frames>;
-    constexpr size_t n=skelly::MonitorCapture::frames;
-    // Bin assignment depends only on host rate, never on the audio or page.
-    // Preserve the exact former band edges and FFT power normalization.
-    if(monitorSpectrumRate!=monitorFrame->rate) {
-        monitorSpectrumRate=monitorFrame->rate;
-        for(size_t i=0;i<n/2;++i) {
-            const double hz=monitorSpectrumRate*i/n;
-            monitorBandByBin[i]=hz<20. || hz>20000. ? -1 :
-                hz<90.?0:hz<500.?1:hz<2600.?2:hz<9300.?3:4;
-        }
-    }
-    const auto measure=[this](const Samples& l,const Samples& r,
-                             std::array<float,5>& destination) {
-        constexpr size_t n=skelly::MonitorCapture::frames;
-        std::array<double,5> power{};
-        for(const auto* channel:{&l,&r}) {
-            // The input half is completely overwritten below.
-            std::fill(monitorFFTData.begin()+n,monitorFFTData.end(),0.f);
-            for(size_t i=0;i<n;++i)monitorFFTData[i]=(*channel)[i]*monitorWindow[i];
-            monitorFFT.performFrequencyOnlyForwardTransform(monitorFFTData.data(),true);
-            for(size_t i=1;i<n/2;++i) {
-                const int band=monitorBandByBin[i];
-                if(band<0)continue;
-                const double x=monitorFFTData[i];
-                power[static_cast<size_t>(band)]+=x*x*monitorSpectrumNorm;
-            }
-        }
-        for(size_t i=0;i<5;++i)destination[i]=static_cast<float>(std::clamp((10.*std::log10(std::max(1.e-12,power[i]))+60.)/60.,0.,1.));
-    };
-    measure(monitorFrame->inL,monitorFrame->inR,inputSpectrum);
-    measure(monitorFrame->outL,monitorFrame->outR,outputSpectrum);
 }
 
 void SkellyMasterAudioProcessorEditor::drawMonitor(juce::Graphics& g, bool staticOnly) const {
@@ -1388,18 +1349,6 @@ void SkellyMasterAudioProcessorEditor::drawMonitor(juce::Graphics& g, bool stati
         text(g,"M",986,152,38,14);
         text(g,"S",1105,152,37,14);
         text(g,monitorValid?juce::String(monitorCorrelation,2):"--",1092,187,51,15);
-    } else if(monitorPage==1) {
-        const char* bands[]={"SUB","LOW","MID","HI","AIR"};
-        for(size_t i=0;i<5;++i) {
-            const float x=985.f+static_cast<float>(i)*32.f;
-            g.setColour(grid.withAlpha(.30f));g.fillRoundedRectangle(x,152.f,28.f,28.f,2.f);
-            if(monitorValid) {
-                const float out=28.f*outputSpectrum[i],in=28.f*inputSpectrum[i];
-                g.setColour(glow.withAlpha(.88f));g.fillRoundedRectangle(x+13.f,180.f-out,10.f,out,1.f);
-                g.setColour(hw::gold.withAlpha(.85f));g.fillRoundedRectangle(x+3.f,180.f-in,8.f,in,1.f);
-            }
-            font(g,9,true);g.setColour(label);text(g,bands[i],static_cast<int>(x),180,28,10);
-        }
     } else if(monitorPage==2) {
         font(g,11,true);g.setColour(label);
         text(g,"M LUFS",982,151,69,15,juce::Justification::centredLeft);
@@ -1625,8 +1574,8 @@ void SkellyMasterAudioProcessorEditor::resized() {
     for(int i=0;i<3;++i) place(qualityButtons[static_cast<size_t>(i)],63+i*62,143,60,29);
     place(bypass,887,29,125,38);
     place(reset,1024,29,126,38);
-    for(int i=0;i<4;++i)place(pageButtons[static_cast<size_t>(i)],975+i*44,121,43,23);
-    place(fiveBandButton,985,190,155,19);
+    place(viewButton,975,121,86,23);
+    place(fiveBandButton,1064,121,86,23);
     place(presetSelector,976,228,170,26);
     place(knobs[10],371,685,178,68);
     // Every compact button occupies the full available monitor row;
