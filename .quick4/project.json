@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-master-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "ca3166f107e609f8cbb442429cf25a7a5c8a256f",
+  "inspected_cmake_blob": "57ae4beef354816fd9baa3758e1fce0f5c2eec42",
+  "mode": "legacy-router",
+  "profile": "skell-master-vst",
+  "target": "SkellyMasterUIRenderer",
+  "option": "SKELLY_MASTER_BUILD_UI_RENDERER",
+  "juce_tag": "8.0.12",
+  "verification": "preflight-only; native exact-revision checks required"
+}
