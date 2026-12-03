@@ -355,8 +355,11 @@ int main() {
                     ++presetCount; interactive.push_back(box);
                 }
             }
-            check(sliderCount==11 && buttonCount==12 && presetCount==1,
-                  "missing mastering controls, monitor buttons or preset dropdown");
+            // Two transport controls, three quality buttons, VIEW and
+            // MAGIC, and three peak-meter controls. VIEW replaced the
+            // three manual monitor page buttons; keep the complete inventory.
+            check(sliderCount==11 && buttonCount==10 && presetCount==1,
+                  "unexpected mastering control, VIEW/MAGIC, or preset dropdown count");
             for (size_t i=0;i<interactive.size();++i)
                 for (size_t j=i+1;j<interactive.size();++j)
                     check(!interactive[i].intersects(interactive[j]),
