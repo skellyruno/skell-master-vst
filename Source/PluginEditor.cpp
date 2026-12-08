@@ -1353,7 +1353,7 @@ void SkellyMasterAudioProcessorEditor::drawMonitor(juce::Graphics& g, bool stati
         font(g,11,true);g.setColour(label);
         text(g,"M LUFS",982,151,69,15,juce::Justification::centredLeft);
         text(g,"S LUFS",1066,151,77,15,juce::Justification::centredLeft);
-        g.setColour(glow);font(g,15,true);
+        g.setColour(monitorValid ? glow : label.withAlpha(.65f));font(g,15,true);
         text(g,monitorValid?juce::String(processor.getMomentaryLufs(),1):"--",982,165,75,19);
         text(g,monitorValid?juce::String(processor.getShortTermLufs(),1):"--",1066,165,77,19);
         font(g,10,true);g.setColour(label);
