@@ -218,6 +218,26 @@ int main() {
         check(processor.usesCompressionMakeup(),"fresh V16 sessions enable partial makeup");
         check(processor.usesImmersiveWidth(),"fresh V17 uses immersive width");
         check(!processor.usesFiveBandEnhancement(),"fresh five-band mode off");
+        check(processor.usesWideStereo(),"fresh V27 stronger width");
+        {
+            auto source=std::make_unique<SkellyMasterAudioProcessor>();
+            auto loaded=std::make_unique<SkellyMasterAudioProcessor>();
+            juce::MemoryBlock state;
+            source->getStateInformation(state);
+            loaded->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+            check(loaded->usesWideStereo(),"V27 width roundtrip");
+            auto old=source->parameters.copyState();
+            old.setProperty("skellMasterStateVersion",20,nullptr);
+            old.setProperty("skellMasterWideStereo",1,nullptr);
+            old.setProperty("skellMasterNaturalControls",1,nullptr);
+            auto xml=old.createXml();
+            juce::AudioProcessor::copyXmlToBinary(*xml,state);
+            loaded->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+            check(!loaded->usesWideStereo() && loaded->usesNaturalControls(),"V26 state retains original width");
+            loaded->getStateInformation(state);
+            source->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+            check(!source->usesWideStereo(),"legacy width survives resave");
+        }
         {
             auto source=std::make_unique<SkellyMasterAudioProcessor>();
             auto loaded=std::make_unique<SkellyMasterAudioProcessor>();
@@ -355,7 +375,7 @@ int main() {
                     ++presetCount; interactive.push_back(box);
                 }
             }
-            check(sliderCount==11 && buttonCount==10 && presetCount==1,
+            check(sliderCount==11 && buttonCount==8 && presetCount==1,
                   "missing mastering controls, monitor buttons or preset dropdown");
             for (size_t i=0;i<interactive.size();++i)
                 for (size_t j=i+1;j<interactive.size();++j)
@@ -406,8 +426,6 @@ int main() {
         juce::TextButton* clear=nullptr;
         juce::TextButton* bypass=nullptr;
         juce::TextButton* reset=nullptr;
-        juce::TextButton* fiveBand=nullptr;
-        juce::TextButton* view=nullptr;
         juce::Slider* widthKnob=nullptr;
         for (int i=0;i<editor.getNumChildComponents();++i) {
             auto* component=editor.getChildComponent(i);
@@ -421,15 +439,14 @@ int main() {
             if (auto* button=dynamic_cast<juce::TextButton*>(component)) {
                 if (button->getButtonText()=="BYPASS") bypass=button;
                 if (button->getButtonText()=="RESET") reset=button;
-                if (button->getComponentID()=="skell-monitor-magic-toggle") fiveBand=button;
-                if(button->getComponentID()=="skell-monitor-view")view=button;
+                check(button->getButtonText()!="VIEW" && button->getButtonText()!="MAGIC","removed monitor buttons stay absent");
                 check(button->getButtonText()!="SAVE" && button->getButtonText()!="LOAD","preset commands belong only in preset menu");
                 if (button->getButtonText()=="PEAK") peak=button;
                 if (button->getButtonText()=="TRUE") truePeak=button;
                 if (button->getButtonText()=="CLEAR") clear=button;
             }
         }
-        check(input && bypass && reset && clipper && peak && truePeak && clear && preset && fiveBand && view && widthKnob,
+        check(input && bypass && reset && clipper && peak && truePeak && clear && preset && widthKnob,
               "cannot locate actual hardware monitor controls");
         // A mouse click on ANY part of the visible preset bar must reach
         // the ComboBox (not its overlaid child text label). Repeat at
@@ -438,20 +455,17 @@ int main() {
             editor.setSize(width,juce::roundToInt(width*760.0/1200.0));
             const auto bounds=preset->getBounds();
             const bool previousMagic=processor.usesFiveBandEnhancement();
-            check(view->isVisible() && fiveBand->isVisible(),"VIEW and MAGIC always visible");
-            check(view->getBounds().getRight()<fiveBand->getBounds().getX(),"VIEW before MAGIC");
-            for(auto* button:{view,fiveBand})
-                check(editor.getComponentAt(button->getBounds().getCentre())==button,"monitor button hit target");
             const auto oldWidth=widthKnob->getValue(),oldInput=input->getValue();
             widthKnob->setValue(oldWidth==35 ? 40 : 35,juce::sendNotificationSync);
             check(processor.getMonitorPage()==0,"width edits show stereo");
             input->setValue(oldInput==2 ? 3 : 2,juce::sendNotificationSync);
             check(processor.getMonitorPage()==3,"other edits show waveform");
-            view->onClick();
-            check(processor.getMonitorPage()==2,"VIEW returns to INFO");
-            check(processor.usesFiveBandEnhancement()==previousMagic,"VIEW never changes DSP");
             widthKnob->setValue(oldWidth,juce::sendNotificationSync);
             input->setValue(oldInput,juce::sendNotificationSync);
+            juce::Thread::sleep(1600);
+            juce::Timer::callPendingTimersSynchronously();
+            check(processor.getMonitorPage()==2,"automatic monitor returns to INFO");
+            check(processor.usesFiveBandEnhancement()==previousMagic,"automatic display never changes DSP");
             const int middleY=bounds.getCentreY();
             for(const int xx : {bounds.getX()+3,bounds.getCentreX(),
                                 bounds.getRight()-5})

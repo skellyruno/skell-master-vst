@@ -614,7 +614,7 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
          s.setTooltip(i==9
             ? "TRUE-PEAK CEILING: 0 = -1.0 dBTP target; -3 = -3 dBTP, +3 = -0.1 dBTP. Deuce Match uses the 257-tap reconstruction guard with a 0.5/0.45/0.4 dB margin at 44.1/48/96 kHz and 32-sample lookahead; legacy factories retain sample-peak limiting. Drag, type, or double-click to reset."
             : i==2 ? "GLUE: factory range unchanged through 30%; stronger settings in new sessions use adaptive recovery and partial automatic makeup, capped at +3 dB combined with legacy Dynamics."
-            : i==3 ? "WIDTH: natural side-only expansion, center and bass protection. Older projects retain the original curve."
+            : i==3 ? "WIDTH: strong adaptive stereo expansion in new sessions; mono center and bass protected. Existing projects retain their original curve; RESET or select a factory to enable the new law."
             : i==4 ? "LOWS: low shelf. New sessions add up to +3 dB extra thump above +2 dB. Older projects retain their original curve."
             : i==6 ? "SAUCE: factory tone unchanged through 20%; higher amounts add oversampled parallel even/odd harmonic color and dynamic headroom protection in new sessions. Older projects retain their original response."
             : i==10 ? "CLIP: 35% matches the supplied Soft Clip Pro 11% saturator/-1.2dB clip reference. Clipper sits BEFORE the limiter in new sessions. 4x standard oversampling (2x and 8x optional); stronger settings add saturation and a lower knee. Older states retain their original path."
@@ -703,20 +703,6 @@ SkellyMasterAudioProcessorEditor::SkellyMasterAudioProcessorEditor(SkellyMasterA
         addAndMakeVisible(button);
     }
     refreshQualityDisplay();
-    fiveBandButton.setComponentID("skell-monitor-magic-toggle");
-    fiveBandButton.setClickingTogglesState(true);
-    fiveBandButton.setTooltip("SKELL MAGIC: optional five-band enhancement for Sauce and Drive above 20%. The new Dimensional Width is independent. Original factory sound remains protected.");
-    fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
-    fiveBandButton.onClick=[this]{
-        processor.setFiveBandEnhancementEnabled(fiveBandButton.getToggleState());
-        showActivity(3);
-        refreshPresetDisplay();
-    };
-    addAndMakeVisible(fiveBandButton);
-    viewButton.setComponentID("skell-monitor-view");
-    viewButton.setTooltip("VIEW: stereo while WIDTH changes, waveform while other knobs change, INFO at rest. Click to preview the next view.");
-    viewButton.onClick=[this]{ showActivity(monitorPage==2 ? 0 : monitorPage==0 ? 3 : 2); };
-    addAndMakeVisible(viewButton);
     selectMonitorPage(2);
     for (int i=0;i<presetSelector.getNumChildComponents();++i)
         if (auto* label=dynamic_cast<juce::Label*>(
@@ -788,10 +774,9 @@ SkellyMasterAudioProcessorEditor::~SkellyMasterAudioProcessorEditor() {
     presetSelector.onChange={};
     for(auto& knob:knobs) { knob.onValueChange={}; knob.onDragStart={}; knob.onDragEnd={}; }
     skullHitTarget.onClick={};
-    bypass.onClick={};reset.onClick={};fiveBandButton.onClick={};
+    bypass.onClick={};reset.onClick={};
     for(auto& button:qualityButtons) button.onClick={};
     for(auto& button:monitorButtons) button.onClick={};
-    viewButton.onClick={};
     if(presetMenuOpen) {
         presetMenuOpen=false;
         juce::PopupMenu::dismissAllActiveMenus();
@@ -848,6 +833,7 @@ void SkellyMasterAudioProcessorEditor::resetToDefaults() {
     processor.setImmersiveWidthEnabled(true);
     processor.setDimensionalWidthEnabled(true);
     processor.setNaturalControlsEnabled(true);
+    processor.setWideStereoEnabled(true);
     processor.setFiveBandEnhancementEnabled(false);
     processor.clearUserPresetIdentity();
     presetSelector.setSelectedId(0,juce::dontSendNotification);
@@ -889,6 +875,7 @@ void SkellyMasterAudioProcessorEditor::applyFactoryPreset(int presetId) {
     processor.setImmersiveWidthEnabled(true);
     processor.setDimensionalWidthEnabled(true);
     processor.setNaturalControlsEnabled(true);
+    processor.setWideStereoEnabled(true);
     processor.setFiveBandEnhancementEnabled(false);
     processor.clearUserPresetIdentity();
     if(presetId>=6) {
@@ -1018,8 +1005,6 @@ void SkellyMasterAudioProcessorEditor::timerCallback() {
     }
     if(monitorSession==0)syncHostedVisibility();
     refreshQualityDisplay();
-    if(fiveBandButton.getToggleState()!=processor.usesFiveBandEnhancement())
-        fiveBandButton.setToggleState(processor.usesFiveBandEnhancement(),juce::dontSendNotification);
     if(monitorPage!=2 && juce::Time::getMillisecondCounterHiRes()>=activityUntilMs)
         selectMonitorPage(2);
     refreshMonitorSnapshot();
@@ -1283,8 +1268,8 @@ void SkellyMasterAudioProcessorEditor::selectMonitorPage(int page) {
     if(monitorValid && monitorPage!=3)
         monitorCorrelation=static_cast<float>(skelly::MonitorCapture::correlation(*monitorFrame));
     const float sx=getWidth()/1200.f,sy=getHeight()/760.f;
-    repaint(juce::roundToInt(973*sx),juce::roundToInt(145*sy),
-            juce::roundToInt(179*sx)+2,juce::roundToInt(65*sy)+2);
+    repaint(juce::roundToInt(973*sx),juce::roundToInt(120*sy),
+            juce::roundToInt(179*sx)+2,juce::roundToInt(90*sy)+2);
 }
 
 void SkellyMasterAudioProcessorEditor::showActivity(int page) {
@@ -1306,15 +1291,15 @@ void SkellyMasterAudioProcessorEditor::refreshMonitorSnapshot() {
         else if(!received)return;
     }
     const float sx=getWidth()/1200.f,sy=getHeight()/760.f;
-    repaint(juce::roundToInt(973*sx),juce::roundToInt(145*sy),
-            juce::roundToInt(179*sx)+2,juce::roundToInt(65*sy)+2);
+    repaint(juce::roundToInt(973*sx),juce::roundToInt(120*sy),
+            juce::roundToInt(179*sx)+2,juce::roundToInt(90*sy)+2);
 }
 
 void SkellyMasterAudioProcessorEditor::drawMonitor(juce::Graphics& g, bool staticOnly) const {
     if(staticOnly) {
         hw::plate(g,{953,108,216,170},false,0x300ad5u,9.0f,0.34f);
         for(float xx:{965.f,1157.f})for(float yy:{120.f,265.f})hw::screw(g,xx,yy,0.85f);
-        hw::glassWindow(g,{975,146,175,64},7.f);
+        hw::glassWindow(g,{975,121,175,89},7.f);
         font(g,11,true);g.setColour(hw::parchment);
         text(g,"PRESET",975,209,175,17,juce::Justification::centred);
         g.setColour(hardwareAccent(skin).withAlpha(.57f));
@@ -1322,10 +1307,15 @@ void SkellyMasterAudioProcessorEditor::drawMonitor(juce::Graphics& g, bool stati
         return;
     }
     juce::Graphics::ScopedSaveState clip(g);
-    g.reduceClipRegion(980,149,165,57);
+    g.reduceClipRegion(980,125,165,81);
     const auto glow=juce::Colour(0xffa6eab0);
     const auto grid=juce::Colour(0xff4b8052);
     const auto label=juce::Colour(0xffc0c9ab);
+    // Passive display title, not a button. The real knob activity still
+    // selects each monitor page automatically.
+    font(g,12,true);g.setColour(label.withAlpha(.85f));
+    text(g,monitorPage==0?"STEREO":monitorPage==3?"WAVEFORM":"INFO",984,127,157,17,juce::Justification::centred);
+    g.setColour(grid.withAlpha(.40f));g.drawHorizontalLine(146,985.f,1140.f);
     if(monitorPage==0) {
         const float cx=1062.f,cy=177.f,rad=24.f;
         g.setColour(grid.withAlpha(.55f));
@@ -1574,8 +1564,6 @@ void SkellyMasterAudioProcessorEditor::resized() {
     for(int i=0;i<3;++i) place(qualityButtons[static_cast<size_t>(i)],63+i*62,143,60,29);
     place(bypass,887,29,125,38);
     place(reset,1024,29,126,38);
-    place(viewButton,975,121,86,23);
-    place(fiveBandButton,1064,121,86,23);
     place(presetSelector,976,228,170,26);
     place(knobs[10],371,685,178,68);
     // Every compact button occupies the full available monitor row;

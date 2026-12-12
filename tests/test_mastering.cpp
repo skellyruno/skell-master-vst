@@ -523,6 +523,39 @@ int main() {
             }
         }
     std::cout<<"PASS: natural width response and center protection\n";
+    // Strong V27 shelf: direct comparison with V26, stepped control response,
+    // varying stereo energy, mono/anti-phase and low-bass/center protection.
+    for(double sr:{44100.,96000.,192000.,768000.}) {
+        for(double hz:{60.,100.,500.,1000.,4000.})
+            for(double sideRatio:{.05,.2,.5,1.,2.}) {
+                double previous=-100.;
+                for(double amount:{.25,.5,1.}) {
+                    DimensionalWidth width,old; width.prepare(sr);old.prepare(sr);
+                    double in=0.,out=0.,legacy=0.;
+                    for(int i=0;i<int(sr*.25);++i) {
+                        const double mid=.25*std::sin(2*detail::pi*hz*i/sr),side=.25*sideRatio*std::cos(2*detail::pi*hz*i/sr);
+                        double l=mid+side,r=mid-side,a=l,b=r;
+                        width.process(l,r,amount,true,true);old.process(a,b,amount,true);
+                        require(std::isfinite(l)&&std::isfinite(r)&&std::abs(.5*(l+r)-mid)<1.e-12,"wide mode preserves center");
+                        if(i>sr*.15){in+=side*side;out+=.25*(l-r)*(l-r);legacy+=.25*(a-b)*(a-b);}
+                    }
+                    const double db=10.*std::log10(out/in);
+                    if(hz<=100.)require(std::abs(db)<.7,"strong width bass protection");
+                    if(sideRatio<1. && hz>=500.)require(db>previous && db<14.,"strong width progressive and bounded");
+                    if(sideRatio>=1.)require(std::abs(db)<.15,"already wide programme protected");
+                    if(sideRatio==.2 && amount==1. && hz>=1000.)
+                        require(db>10. && 10.*std::log10(out/legacy)>5.,"substantial improvement over V26");
+                    previous=db;
+                }
+            }
+        DimensionalWidth mono,anti;mono.prepare(sr);anti.prepare(sr);
+        for(int i=0;i<10000;++i) {
+            const double v=.3*std::sin(i*.1);double l=v,r=v,a=v,b=-v;
+            mono.process(l,r,1.,true,true);anti.process(a,b,1.,true,true);
+            require(l==v && r==v && a==v && b==-v,"strong width mono and pure anti-phase null");
+        }
+    }
+    std::cout<<"PASS: strong width four rates, center, bass, and legacy comparison\n";
 
     // Optional shared five-band engine preserves factory ranges even
     // when explicitly enabled, while high controls exercise real DSP.

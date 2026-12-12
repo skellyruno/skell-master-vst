@@ -106,7 +106,6 @@ private:
     bool closing=false, editorReady=false, sawNativePeer=false;
     juce::String cachedPresetName;
     bool cachedPresetModified=false;
-    juce::TextButton viewButton {"VIEW"}, fiveBandButton {"MAGIC"};
     std::uint32_t monitorSession=0;
     int monitorPage=2, monitorIdleTicks=0;
     double activityUntilMs=0.;

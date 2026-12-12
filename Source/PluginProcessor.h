@@ -74,6 +74,8 @@ public:
 
     bool usesFiveBandEnhancement() const noexcept { return fiveBandEnhancementEnabled.load(std::memory_order_relaxed); }
     void setFiveBandEnhancementEnabled(bool v) noexcept { fiveBandEnhancementEnabled.store(v,std::memory_order_relaxed); }
+    bool usesWideStereo() const noexcept { return wideStereoEnabled.load(std::memory_order_relaxed); }
+    void setWideStereoEnabled(bool v) noexcept { wideStereoEnabled.store(v,std::memory_order_relaxed); }
     bool usesNaturalControls() const noexcept { return naturalControlsEnabled.load(std::memory_order_relaxed); }
     void setNaturalControlsEnabled(bool v) noexcept { naturalControlsEnabled.store(v,std::memory_order_relaxed); }
     bool usesDimensionalWidth() const noexcept { return dimensionalWidthEnabled.load(std::memory_order_relaxed); }
@@ -181,6 +183,7 @@ private:
     std::atomic<bool> immersiveWidthEnabled { true };
     std::atomic<bool> dimensionalWidthEnabled { true };
     std::atomic<bool> naturalControlsEnabled { true };
+    std::atomic<bool> wideStereoEnabled { true };
     std::atomic<bool> fiveBandEnhancementEnabled { false };
     int referenceClipGuardHold = 0;
     int activeChannels = 2;

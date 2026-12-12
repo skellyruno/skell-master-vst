@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace {
-constexpr int expectedControls = 22; // 11 knobs, 10 buttons and 1 preset dropdown
+constexpr int expectedControls = 20; // 11 knobs, 8 buttons and 1 preset dropdown
 void setValue(SkellyMasterAudioProcessor& p, const char* id, float plainValue) {
     if (auto* param = p.parameters.getParameter(id))
         param->setValueNotifyingHost(param->convertTo0to1(plainValue));
@@ -181,10 +181,18 @@ int main(int argc, char** argv) {
                             synchronizeControls(editor,processor);
                         }
             const int page=scene.mode==4?0:scene.mode==5?3:2;
-            for(int child=0;child<editor.getNumChildComponents();++child)
-                if(auto* button=dynamic_cast<juce::TextButton*>(editor.getChildComponent(child)))
-                    if(button->getComponentID()=="skell-monitor-view")
-                        for(int step=0;step<3 && processor.getMonitorPage()!=page;++step)button->onClick();
+            // Exercise the real knob callback rather than a removed button.
+            if(page==2 && processor.getMonitorPage()!=2) {
+                juce::Thread::sleep(1600);
+                juce::Timer::callPendingTimersSynchronously();
+            } else if(page!=2) {
+                for(int child=0;child<editor.getNumChildComponents();++child)
+                    if(auto* slider=dynamic_cast<juce::Slider*>(editor.getChildComponent(child)))
+                        if(slider->getTooltip().startsWith(page==0?"WIDTH:":"INPUT -") && slider->onValueChange) {
+                            slider->onValueChange();break;
+                        }
+            }
+            if(processor.getMonitorPage()!=page)++failures;
             if(scene.mode!=0) {
                 juce::AudioBuffer<float> audio(2,512);juce::MidiBuffer midi;
                 for(int block=0;block<24;++block) {

@@ -165,6 +165,7 @@ void SkellyMasterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     p.immersiveWidth=usesImmersiveWidth();
     p.dimensionalWidth=usesDimensionalWidth();
     p.naturalControls=usesNaturalControls();
+    p.wideStereo=usesWideStereo();
     p.fiveBandEnhancement=usesFiveBandEnhancement();
     p.enhancedSauce = usesEnhancedSauce();
     p.analogSauce = usesAnalogSauce();
@@ -378,10 +379,11 @@ juce::AudioProcessorEditor* SkellyMasterAudioProcessor::createEditor() {
 
 void SkellyMasterAudioProcessor::getStateInformation(juce::MemoryBlock& dest) {
     auto snapshot=parameters.copyState();
-    snapshot.setProperty("skellMasterStateVersion",20,nullptr);
+    snapshot.setProperty("skellMasterStateVersion",21,nullptr);
     snapshot.setProperty("skellMasterImmersiveWidth",usesImmersiveWidth()?1:0,nullptr);
     snapshot.setProperty("skellMasterDimensionalWidth",usesDimensionalWidth()?1:0,nullptr);
     snapshot.setProperty("skellMasterNaturalControls",usesNaturalControls()?1:0,nullptr);
+    snapshot.setProperty("skellMasterWideStereo",usesWideStereo()?1:0,nullptr);
     snapshot.setProperty("skellMasterFiveBandEnhancement",usesFiveBandEnhancement()?1:0,nullptr);
     {
         const juce::ScopedLock lock(presetIdentityLock);
@@ -421,6 +423,8 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
         snapshot.setProperty("skellMasterOversampling",getRequestedOversampling(),nullptr);
         setFiveBandEnhancementEnabled(previousVersion>=18 && snapshot.getProperty("skellMasterFiveBandEnhancement",0).toString()=="1");
         snapshot.setProperty("skellMasterFiveBandEnhancement",usesFiveBandEnhancement()?1:0,nullptr);
+        setWideStereoEnabled(previousVersion>=21 && snapshot.getProperty("skellMasterWideStereo",0).toString()=="1");
+        snapshot.setProperty("skellMasterWideStereo",usesWideStereo()?1:0,nullptr);
         setNaturalControlsEnabled(previousVersion>=20 && snapshot.getProperty("skellMasterNaturalControls",0).toString()=="1");
         snapshot.setProperty("skellMasterNaturalControls",usesNaturalControls()?1:0,nullptr);
         setDimensionalWidthEnabled(previousVersion>=19 && snapshot.getProperty("skellMasterDimensionalWidth",0).toString()=="1");
@@ -569,7 +573,7 @@ void SkellyMasterAudioProcessor::setStateInformation(const void* data, int size)
             spatialState.setProperty("value",0.0f,nullptr);
             snapshot.appendChild(spatialState,nullptr);
         }
-        snapshot.setProperty("skellMasterStateVersion",20,nullptr);
+        snapshot.setProperty("skellMasterStateVersion",21,nullptr);
         parameters.replaceState(snapshot);
         const juce::ScopedLock lock(presetIdentityLock);
         userPresetName=snapshot.getProperty("skellMasterUserPresetName",{}).toString().substring(0,128);
@@ -597,6 +601,7 @@ juce::String SkellyMasterAudioProcessor::presetFingerprint() const {
     if(usesFiveBandEnhancement()) result << ";fiveband";
     if(usesDimensionalWidth()) result << ";dimensional";
     if(usesNaturalControls()) result << ";natural";
+    if(usesWideStereo()) result << ";wide";
     return result; // Oversampling is a separate project/quality preference.
 }
 juce::String SkellyMasterAudioProcessor::getUserPresetName() const {
@@ -654,7 +659,7 @@ juce::Result SkellyMasterAudioProcessor::loadUserPreset(const juce::File& file) 
     auto xml=getXmlFromBinary(bytes.getData(),static_cast<int>(bytes.getSize()));
     if(!xml || !xml->hasTagName(parameters.state.getType()) ||
        xml->getIntAttribute("skellMasterStateVersion",0)<16 ||
-       xml->getIntAttribute("skellMasterStateVersion",0)>20)
+       xml->getIntAttribute("skellMasterStateVersion",0)>21)
         return juce::Result::fail("Unsupported Skell Master preset.");
     const auto tree=juce::ValueTree::fromXml(*xml);
     // Check every known parameter before mutating the current processor.
